@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>R36Studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- TOP BAR (APP ICON + HISTORY ARROWS + CONTAINED FROSTED MENUS) -->
+  <header class="menubar">
+    <div class="menubar-left">
+      <button id="btn-app-home" class="app-mark" title="Início">
+        <img src="/assets/r36s_device.png" alt="R36S" />
+      </button>
+
+      <div class="nav-history">
+        <button id="btn-nav-back" class="hist-btn" title="Voltar" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <button id="btn-nav-forward" class="hist-btn" title="Avançar" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+        </button>
+      </div>
+
+      <div class="menubar-sep"></div>
+
+      <nav class="menu-bar" aria-label="Menu principal">
+        <div class="menu-group">
+          <button class="menu-trigger" data-menu="file">Sistema</button>
+          <div class="menu-popup" id="menu-file">
+            <button data-action="scan-drives">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span>Detectar cartão SD</span>
+            </button>
+            <button data-action="eject-sd" id="menu-act-eject-sd">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 15 12 6 19 15 5 15"/><line x1="5" y1="19" x2="19" y2="19"/></svg>
+              <span>Ejetar cartão SD com segurança</span>
+            </button>
+            <button data-action="pick-boot">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Abrir pasta Boot...</span>
+            </button>
+            <button data-action="pick-roms">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Abrir pasta ROMs...</span>
+            </button>
+            <div class="menu-sep"></div>
+            <button data-action="backup-boot">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/></svg>
+              <span>Fazer backup do Boot / DTB</span>
+            </button>
+            <button data-action="rescan-library">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <span>Reescanear todos os jogos</span>
+            </button>
+            <div class="menu-sep"></div>
+            <button data-action="goto-settings">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span>Configurações...</span>
+            </button>
+            <button data-action="win-close">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span>Sair</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="menu-group">
+          <button class="menu-trigger" data-menu="edit">Alterações</button>
+          <div class="menu-popup" id="menu-edit">
+            <button data-action="review-changes">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Revisar e salvar no cartão...</span>
+            </button>
+            <button data-action="discard-changes">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              <span>Descartar alterações pendentes</span>
+            </button>
+            <div class="menu-sep"></div>
+            <button data-action="goto-bulk">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>Limpar nomes em massa</span>
+            </button>
+            <button data-action="goto-covers">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Baixador de capas...</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="menu-group">
+          <button class="menu-trigger" data-menu="view">Visualizar</button>
+          <div class="menu-popup" id="menu-view">
+            <button data-action="mode-grid">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+              <span>Grade de capas</span>
+            </button>
+            <button data-action="mode-list">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <span>Lista de jogos</span>
+            </button>
+            <button data-action="toggle-titles">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+              <span>Mostrar / ocultar títulos nas capas</span>
+            </button>
+            <div class="menu-sep"></div>
+            <button data-action="toggle-filters">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              <span>Painel lateral de filtros</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="menu-group">
+          <button class="menu-trigger" data-menu="tools">Ferramentas</button>
+          <div class="menu-popup" id="menu-tools">
+            <button data-action="open-dtb-modal">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+              <span>Detalhes técnicos DTB</span>
+            </button>
+            <button data-action="open-app-dir">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Abrir diretório do R36Studio</span>
+            </button>
+            <div class="menu-sep"></div>
+            <button data-action="goto-portmaster">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+              <span>Loja PortMaster</span>
+            </button>
+            <button data-action="goto-flasher">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              <span>Gravar Sistema (v0.3)</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="menu-group">
+          <button class="menu-trigger" data-menu="help">Ajuda</button>
+          <div class="menu-popup" id="menu-help">
+            <button data-action="open-github">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+              <span>Repositório do GitHub...</span>
+            </button>
+            <div class="menu-sep"></div>
+            <button data-action="about">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+              <span>Sobre o R36Studio...</span>
+            </button>
+          </div>
+        </div>
+      </nav>
+    </div>
+
+    <div class="menubar-right">
+      <button id="btn-top-eject" class="eject-trigger hidden" title="Ejetar cartão SD com segurança">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 15 12 6 19 15 5 15"/><line x1="5" y1="19" x2="19" y2="19"/></svg>
+        <span id="top-eject-label">Ejetar SD</span>
+      </button>
+      <button id="btn-top-pending" class="pending-trigger hidden">
+        <span class="dot-subtle"></span>
+        <span id="top-pending-text">0 pendentes · Revisar e Salvar</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ANIMATED WELCOME / SD CONNECTION STAGE -->
+  <section id="welcome-screen" class="welcome-screen">
+    <div class="welcome-card">
+      <div class="welcome-emblem">
+        <div class="radar-ring"></div>
+        <div class="radar-ring delay"></div>
+        <img class="welcome-device-img" src="/assets/r36s_device.png" alt="R36S" />
+      </div>
+
+      <h1 id="welcome-title" class="welcome-title">R36Studio</h1>
+      <p id="welcome-sub" class="welcome-sub">Procurando cartão microSD...</p>
+
+      <div class="welcome-steps">
+        <div class="wstep active" id="wstep-drive">
+          <span class="wstep-indicator"></span>
+          <span class="wstep-label">Cartão microSD</span>
+          <span class="wstep-detail" id="wstep-drive-detail"></span>
+        </div>
+        <div class="wstep" id="wstep-dtb">
+          <span class="wstep-indicator"></span>
+          <span class="wstep-label">Placa e DTB</span>
+          <span class="wstep-detail" id="wstep-dtb-detail"></span>
+        </div>
+        <div class="wstep" id="wstep-library">
+          <span class="wstep-indicator"></span>
+          <span class="wstep-label">Biblioteca</span>
+          <span class="wstep-detail" id="wstep-library-detail"></span>
+        </div>
+      </div>
+
+      <div id="welcome-actions" class="welcome-actions">
+        <button id="btn-welcome-retry" class="btn btn-surface hidden">Tentar novamente</button>
+        <button id="btn-welcome-pick-roms" class="btn btn-white">Selecionar pasta</button>
+        <button id="btn-welcome-skip" class="btn btn-surface">Entrar sem cartão</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKSPACE -->
+  <div id="app-workspace" class="workspace workspace-hidden">
+    <!-- CLEAN HYDRA SIDEBAR (NO REPEATED APP NAME) -->
+    <aside class="sidebar">
+      <nav class="nav-tree">
+        <button class="nav-btn active" data-view="dashboard">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Início</span>
+        </button>
+
+        <div class="nav-group" id="nav-group-library">
+          <button class="nav-btn" id="btn-toggle-library">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span class="grow">Biblioteca</span>
+            <span id="nav-pending-badge" class="sb-count hidden">0</span>
+            <svg class="chevron-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 6l3.5 3.5L11.5 6"/></svg>
+          </button>
+          <div class="nav-children">
+            <button class="nav-sub-btn" data-view="library-games">
+              <span>Jogos</span>
+              <span class="sb-count" id="sb-total-games">0</span>
+            </button>
+            <button class="nav-sub-btn" data-view="library-consoles">
+              <span>Consoles</span>
+              <span class="sb-count" id="sb-total-consoles">0</span>
+            </button>
+            <button class="nav-sub-btn" data-view="library-covers">
+              <span>Capas</span>
+            </button>
+            <button class="nav-sub-btn" data-view="library-bulk">
+              <span>Em Massa</span>
+            </button>
+          </div>
+        </div>
+
+        <button class="nav-btn" data-view="portmaster">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>PortMaster</span>
+        </button>
+
+        <button class="nav-btn" data-view="backup">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <span>Sistema</span>
+        </button>
+
+        <button class="nav-btn" data-view="settings">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Configurações</span>
+        </button>
+      </nav>
+
+      <div class="sb-spacer"></div>
+
+      <div class="sb-bottom-dock">
+        <button id="sb-downloads-btn" class="nav-btn sb-dl-btn" data-view="downloads">
+          <div class="sb-dl-row">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span class="grow">Downloads</span>
+            <span id="nav-downloads-badge" class="sb-count hidden">0</span>
+          </div>
+          <div id="sb-dl-live" class="sb-dl-live hidden">
+            <span id="sb-dl-status" class="sb-dl-status"></span>
+            <div class="sb-dl-bar"><div id="sb-dl-bar-fill" class="sb-dl-bar-fill"></div></div>
+          </div>
+        </button>
+      </div>
+
+      <div class="sb-footer">
+        <button id="btn-open-github" class="sb-github-btn" title="Abrir repositório no GitHub">
+          <svg class="sb-gh-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15v3.19c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </button>
+      </div>
+      <div id="sidebar-resizer" class="sidebar-resizer" title="Arraste para redimensionar (duplo clique restaura)"></div>
+    </aside>
+
+    <!-- CONTENT STAGE -->
+    <main class="stage">
+      <!-- ==================== VIEW: INÍCIO (DEVICE IDENTITY + OFFLINE DTB TESTER) ==================== -->
+      <section id="view-dashboard" class="view active">
+        <div class="view-head">
+          <h1>Início</h1>
+          <div class="head-actions">
+            <button id="btn-scan-drives" class="btn btn-surface btn-icon" title="Atualizar unidades">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="home-device-summary" class="stack-md">
+          <div class="empty-inline">Procurando cartão SD...</div>
+        </div>
+
+        <!-- OFFLINE DTB FILE TESTER (PROPOSAL B, STRUCTURED FIELDS ONLY) -->
+        <div id="dtb-tester-bar" class="dtb-tester-bar">
+          <div class="dtb-tester-head">
+            <div class="dtb-tester-title">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+              <span>Testador de .dtb</span>
+              <span class="count-tag">Offline</span>
+              <span class="count-tag">Arraste um arquivo .dtb</span>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button id="btn-dtb-test-clear" class="btn btn-ghost btn-sm hidden">Limpar</button>
+              <button id="btn-dtb-test-pick" class="btn btn-surface btn-sm">Selecionar .dtb</button>
+              <input type="file" id="file-dtb-test-input" accept=".dtb" hidden />
+            </div>
+          </div>
+          <div id="dtb-tester-result" class="dtb-tester-result hidden"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: BIBLIOTECA -> JOGOS (UNIFIED HEADER + TOOLBAR) ==================== -->
+      <section id="view-library-games" class="view view-tight">
+        <div class="pm-header-bar">
+          <div class="pm-header-left">
+            <h1>Jogos</h1>
+            <select id="select-system-filter" class="dt-select" title="Console"></select>
+          </div>
+          <div class="head-actions">
+            <button id="btn-games-refresh" class="btn btn-surface btn-icon-sm" title="Reescanear biblioteca">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="pm-filter-bar">
+          <div class="pm-filter-group">
+            <button id="btn-view-list" class="tb-icon-btn" title="Lista de jogos">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            </button>
+            <button id="btn-view-grid" class="tb-icon-btn active" title="Grade de capas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            </button>
+            <button id="btn-toggle-titles" class="tb-icon-btn active" title="Mostrar / ocultar títulos nas capas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+            </button>
+            <div class="tb-sep"></div>
+            <input type="range" id="cover-zoom-range" class="zoom-slider" min="115" max="280" step="5" value="178" title="Tamanho das capas" />
+            <div class="tb-sep"></div>
+            <select id="select-quick-filter" class="dt-select" title="Filtro">
+              <option value="all">Todos os jogos</option>
+              <option value="favorites">Favoritos</option>
+              <option value="missing_cover">Sem capa</option>
+              <option value="ptbr">PT-BR</option>
+              <option value="issues">Com alertas</option>
+              <option value="hidden">Ocultos</option>
+            </select>
+            <select id="select-sort-games" class="dt-select" title="Ordenar">
+              <option value="title">Nome (A–Z)</option>
+              <option value="title_desc">Nome (Z–A)</option>
+              <option value="size_desc">Maior tamanho</option>
+              <option value="size_asc">Menor tamanho</option>
+              <option value="system">Console</option>
+            </select>
+            <button id="btn-open-filters" class="tb-icon-btn" title="Mais filtros (Gênero / Subpasta)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            </button>
+          </div>
+
+          <div class="dt-search pm-filter-search">
+            <input type="text" id="games-search-input" placeholder="Procurar jogo..." />
+            <button id="btn-clear-search" class="icon-btn hidden" title="Limpar">×</button>
+          </div>
+        </div>
+
+        <div class="lib-content-scroll">
+          <!-- UNIFIED SINGLE-TARGET CLICKABLE + DRAG-AND-DROP ROM BAR -->
+          <div id="dropzone" class="dropzone hidden" role="button" tabindex="0">
+            <div class="dropzone-info">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <strong style="color:#ffffff;">Adicionar ROMs</strong>
+              <span>Arraste <span id="dropzone-exts"></span> aqui ou clique para escolher · <strong id="dropzone-system"></strong></span>
+            </div>
+            <input type="file" id="file-rom-input" multiple hidden />
+          </div>
+
+          <div id="games-grid" class="games-grid">
+            <div class="empty-inline">Conecte o cartão SD ou selecione a pasta ROMs em Sistema.</div>
+          </div>
+
+          <div id="games-pagination" class="pager hidden">
+            <button id="btn-games-prev" class="btn btn-surface btn-sm">Anterior</button>
+            <span id="games-page-info" class="small muted">1 / 1</span>
+            <button id="btn-games-next" class="btn btn-surface btn-sm">Próxima</button>
+          </div>
+        </div>
+
+        <!-- Subtle PCSX2-style bottom status line -->
+        <div class="lib-statusbar">
+          <span id="lib-status-left">0 jogos</span>
+          <span id="games-results-text"></span>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: BIBLIOTECA -> CONSOLES (3D UNIFIED) ==================== -->
+      <section id="view-library-consoles" class="view view-tight">
+        <div class="pm-header-bar">
+          <div class="pm-header-left">
+            <h1>Consoles</h1>
+            <div class="pills-row">
+              <button class="filter-pill active" data-console-tab="installed">Com jogos <span id="tab-installed-count">0</span></button>
+              <button class="filter-pill" data-console-tab="empty">Vazios <span id="tab-available-count">0</span></button>
+            </div>
+          </div>
+          <div class="head-actions">
+            <button id="btn-consoles-read-linux" class="btn btn-surface btn-sm" title="Escanear es_systems.cfg e versão do SO na partição Linux (somente leitura · requer Administrador)" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span id="btn-consoles-linux-label">Escanear Linux</span>
+            </button>
+            <button id="btn-open-create-console" class="btn btn-surface btn-sm" disabled>+ Ativar Console</button>
+            <button id="btn-rescan-library" class="btn btn-surface btn-icon-sm" title="Reescanear biblioteca" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="pm-filter-bar">
+          <div class="pm-filter-group">
+            <button id="btn-consoles-list" class="tb-icon-btn" title="Lista de consoles">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            </button>
+            <button id="btn-consoles-grid" class="tb-icon-btn active" title="Grade de consoles">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            </button>
+            <div class="tb-sep"></div>
+            <input type="range" id="console-zoom-range" class="zoom-slider" min="165" max="460" step="5" value="250" title="Zoom dos cards" />
+            <div class="tb-sep"></div>
+            <select id="select-console-mfr" class="dt-select" title="Fabricante">
+              <option value="">Fabricante</option>
+            </select>
+            <select id="select-console-era" class="dt-select" title="Época">
+              <option value="">Todas as épocas</option>
+              <option value="70s80s">Anos 70–80</option>
+              <option value="90s">Anos 90</option>
+              <option value="2000s">Anos 2000+</option>
+            </select>
+            <select id="select-console-sort" class="dt-select" title="Ordenar">
+              <option value="games_desc">Mais jogos</option>
+              <option value="games_asc">Menos jogos</option>
+              <option value="name_asc">Nome (A–Z)</option>
+              <option value="name_desc">Nome (Z–A)</option>
+              <option value="year_asc">Mais antigos (Ano ↑)</option>
+              <option value="year_desc">Mais novos (Ano ↓)</option>
+              <option value="covers_desc">% de capas</option>
+            </select>
+            <label class="dt-chk" id="wrap-hide-unidentified">
+              <input type="checkbox" id="chk-hide-unidentified" checked />
+              <span id="lbl-hide-unidentified">Ocultar não identificados</span>
+            </label>
+          </div>
+
+          <div class="dt-search pm-filter-search">
+            <input type="text" id="consoles-search-input" placeholder="Procurar console..." />
+            <button id="btn-consoles-clear-search" class="icon-btn hidden" title="Limpar">×</button>
+          </div>
+        </div>
+
+        <div class="lib-content-scroll">
+          <div id="consoles-grid" class="consoles-grid">
+            <div class="empty-inline">Nenhum console carregado.</div>
+          </div>
+        </div>
+
+        <div class="lib-statusbar">
+          <span id="consoles-status-left">0 consoles</span>
+          <span id="consoles-status-right"></span>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: BIBLIOTECA -> CAPAS ==================== -->
+      <section id="view-library-covers" class="view">
+        <div class="view-head">
+          <h1>Capas</h1>
+          <select id="covers-art-type" class="dt-select">
+            <option value="Named_Boxarts">Boxart</option>
+            <option value="Named_Snaps">Screenshot</option>
+            <option value="Named_Titles">Tela de Título</option>
+          </select>
+        </div>
+
+        <div id="covers-overview" class="covers-overview">
+          <div class="empty-inline">Conecte o cartão SD para gerenciar capas.</div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: BIBLIOTECA -> EM MASSA ==================== -->
+      <section id="view-library-bulk" class="view">
+        <div class="view-head">
+          <h1>Alterações em Massa</h1>
+        </div>
+
+        <div class="group-divider"><span>Limpar nomes de exibição (gamelist.xml · preserva saves)</span></div>
+        <div class="bulk-controls">
+          <select id="bulk-system-select" class="dt-select"></select>
+          <label class="dt-chk"><input type="checkbox" id="bulk-strip-numbers" checked /><span>Remover números (001)</span></label>
+          <label class="dt-chk"><input type="checkbox" id="bulk-fix-sep" checked /><span>Corrigir hífens / _</span></label>
+          <label class="dt-chk"><input type="checkbox" id="bulk-strip-tags" /><span>Remover tags (USA)/[!]</span></label>
+          <button id="btn-bulk-preview" class="btn btn-white btn-sm">Gerar prévia</button>
+          <button id="btn-bulk-queue" class="btn btn-surface btn-sm hidden">Enviar para fila</button>
+        </div>
+        <div id="bulk-preview-list" class="bulk-list">
+          <div class="empty-inline">Selecione um console e clique em Gerar prévia.</div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: PORTMASTER (EXPLORAR / INSTALADOS) ==================== -->
+      <section id="view-portmaster" class="view view-tight">
+        <div class="pm-header-bar">
+          <div class="pm-header-left">
+            <div class="pm-brand-title">
+              <img class="pm-brand-logo" src="/assets/consoles/ports.png?v=3" alt="PortMaster" />
+              <h1>PortMaster</h1>
+            </div>
+            <div class="pills-row">
+              <button class="filter-pill active" data-pm-tab="explore">Explorar <span id="pm-explore-count">0</span></button>
+              <button class="filter-pill" data-pm-tab="installed">Instalados <span id="pm-installed-count">0</span></button>
+            </div>
+          </div>
+          <div class="head-actions">
+            <button id="btn-pm-open-site" class="btn btn-surface btn-sm" title="Abrir site oficial PortMaster">PortMaster ↗</button>
+            <button id="btn-pm-refresh" class="btn btn-surface btn-icon-sm" title="Atualizar catálogo">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="pm-filter-bar">
+          <div class="pm-filter-group">
+            <button id="btn-pm-list" class="tb-icon-btn" title="Lista de ports">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            </button>
+            <button id="btn-pm-grid" class="tb-icon-btn active" title="Grade de ports">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            </button>
+            <div class="tb-sep"></div>
+            <input type="range" id="pm-zoom-range" class="zoom-slider" min="190" max="420" step="5" value="265" title="Tamanho dos cards" />
+            <div class="tb-sep"></div>
+            <select id="pm-type-filter" class="dt-select" title="Tipo de pacote">
+              <option value="all">Todos os tipos</option>
+              <option value="complete">Pronto para jogar</option>
+              <option value="needs_files">Requer arquivos</option>
+            </select>
+            <select id="pm-genre" class="dt-select" title="Gênero"><option value="">Todos os gêneros</option></select>
+            <select id="pm-sort" class="dt-select" title="Ordenar">
+              <option value="popular">Populares</option>
+              <option value="newest">Mais recentes</option>
+              <option value="title_asc">Nome (A–Z)</option>
+              <option value="title_desc">Nome (Z–A)</option>
+              <option value="size_asc">Menor tamanho</option>
+              <option value="size_desc">Maior tamanho</option>
+            </select>
+            <label class="dt-chk" id="pm-hide-installed-wrap">
+              <input type="checkbox" id="pm-hide-installed" />
+              <span>Ocultar instalados</span>
+            </label>
+          </div>
+
+          <div class="dt-search pm-filter-search">
+            <input type="text" id="pm-search" placeholder="Procurar port..." />
+            <button id="btn-pm-clear-search" class="icon-btn hidden" title="Limpar">×</button>
+          </div>
+        </div>
+
+        <div class="lib-content-scroll">
+          <div id="pm-env-banner" class="pm-env-banner hidden"></div>
+          <div id="pm-grid" class="pm-grid">
+            <div class="empty-inline">Carregando catálogo...</div>
+          </div>
+
+          <div id="pm-pagination" class="pager hidden">
+            <button id="btn-pm-prev" class="btn btn-surface btn-sm">Anterior</button>
+            <span id="pm-page-info" class="small muted">1 / 1</span>
+            <button id="btn-pm-next" class="btn btn-surface btn-sm">Próxima</button>
+          </div>
+        </div>
+
+        <div class="lib-statusbar">
+          <span id="pm-stats">0 resultado(s)</span>
+          <span id="pm-count-pill"></span>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: SISTEMA (UNIFIED: UPGRADE WIZARD, BACKUP, RESTORE, OS CATALOG & FLASHER) ==================== -->
+      <section id="view-backup" class="view view-tight">
+        <div class="pm-header-bar">
+          <div class="pm-header-left">
+            <h1>Sistema</h1>
+            <div class="pills-row">
+              <button class="filter-pill active" data-backup-tab="wizard">Trocar / Atualizar SO</button>
+              <button class="filter-pill" data-backup-tab="create">Backup</button>
+              <button class="filter-pill" data-backup-tab="restore">Restaurar</button>
+              <button class="filter-pill" data-backup-tab="os">Catálogo &amp; Gravar</button>
+            </div>
+          </div>
+          <div class="head-actions">
+            <span id="os-hardware-subtitle" class="field-chip">Sem placa detectada</span>
+            <button id="btn-backup-rescan" class="btn btn-surface btn-icon-sm" title="Atualizar dados do cartão">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="lib-content-scroll">
+          <div id="backup-jobs-wrap" class="stack-sm hidden" style="margin-bottom:14px;"></div>
+          <div id="backup-os-jobs-wrap" class="stack-sm hidden" style="margin-bottom:14px;"></div>
+
+          <!-- TAB 1: GUIDED 4-STEP OS UPGRADE WIZARD -->
+          <div id="backup-pane-wizard" class="stack-md">
+            <div class="wiz-stepper" id="wiz-stepper">
+              <button class="wiz-step active" data-wiz-step="1"><span class="wiz-num">1</span><span>Backup</span></button>
+              <div class="wiz-line"></div>
+              <button class="wiz-step" data-wiz-step="2"><span class="wiz-num">2</span><span>Gravar SO</span></button>
+              <div class="wiz-line"></div>
+              <button class="wiz-step" data-wiz-step="3"><span class="wiz-num">3</span><span>1º Boot</span></button>
+              <div class="wiz-line"></div>
+              <button class="wiz-step" data-wiz-step="4"><span class="wiz-num">4</span><span>Restaurar</span></button>
+            </div>
+
+            <!-- Step 1: Backup -->
+            <div id="wiz-panel-1" class="surface-card stack-md">
+              <div class="wiz-head">
+                <strong>Etapa 1 · Salvar seus dados</strong>
+                <span id="wiz-s1-status" class="field-chip">Pendente</span>
+              </div>
+              <div class="wiz-grid-2">
+                <label class="backup-mod-card">
+                  <input type="checkbox" id="wiz-inc-games" checked />
+                  <div class="backup-mod-info">
+                    <span class="backup-mod-title">Jogos, Saves, BIOS, Ports e DTB</span>
+                    <span id="wiz-games-size" class="small muted num">Calculando...</span>
+                  </div>
+                </label>
+                <label class="backup-mod-card">
+                  <input type="checkbox" id="wiz-inc-sys" />
+                  <div class="backup-mod-info">
+                    <span class="backup-mod-title">Cópia do SO atual (opcional)</span>
+                    <span class="small muted">~2–3 GB · permite voltar atrás</span>
+                  </div>
+                </label>
+              </div>
+              <div class="wiz-footer">
+                <button id="btn-wiz-skip-1" class="btn btn-ghost btn-sm">Já fiz backup · Avançar ›</button>
+                <button id="btn-wiz-run-1" class="btn btn-white">Iniciar Etapa 1</button>
+              </div>
+            </div>
+
+            <!-- Step 2: Flash New OS -->
+            <div id="wiz-panel-2" class="surface-card stack-md hidden">
+              <div class="wiz-head">
+                <strong>Etapa 2 · Escolher e gravar novo SO</strong>
+                <span id="wiz-s2-status" class="field-chip">Pendente</span>
+              </div>
+              <div class="wiz-row">
+                <input type="text" id="wiz-image-input" class="dt-input grow" placeholder="Imagem (.img, .img.gz, .img.xz, .zip)..." readonly />
+                <button id="btn-wiz-pick-image" class="btn btn-surface btn-sm">Escolher...</button>
+                <button id="btn-wiz-goto-catalog" class="btn btn-surface btn-sm">Baixar do Catálogo ›</button>
+              </div>
+              <div class="wiz-row">
+                <select id="wiz-disk-select" class="dt-select grow"><option value="">Cartão SD removível...</option></select>
+                <button id="btn-wiz-refresh-disks" class="btn btn-surface btn-icon-sm" title="Atualizar unidades">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+                </button>
+              </div>
+              <label class="dt-chk"><input type="checkbox" id="wiz-auto-dtb" checked /><span>Proteger e injetar DTB automaticamente</span></label>
+              <div class="wiz-footer">
+                <button id="btn-wiz-back-2" class="btn btn-ghost btn-sm">‹ Voltar</button>
+                <div style="display:flex; gap:8px;">
+                  <button id="btn-wiz-skip-2" class="btn btn-ghost btn-sm">Já gravei · Avançar ›</button>
+                  <button id="btn-wiz-run-2" class="btn btn-white">Gravar no SD</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 3: First Boot on R36S -->
+            <div id="wiz-panel-3" class="surface-card stack-md hidden">
+              <div class="wiz-head">
+                <strong>Etapa 3 · Primeiro boot no R36S</strong>
+                <span id="wiz-s3-status" class="field-chip">Aguardando</span>
+              </div>
+              <div class="wiz-checklist">
+                <div class="wiz-chk-item"><span class="wiz-num">1</span><span>Ejete o cartão SD com segurança</span></div>
+                <div class="wiz-chk-item"><span class="wiz-num">2</span><span>Ligue no R36S 1 vez (expande partição)</span></div>
+                <div class="wiz-chk-item"><span class="wiz-num">3</span><span>Desligue o console e plugue o SD no PC</span></div>
+              </div>
+              <div class="wiz-footer">
+                <button id="btn-wiz-back-3" class="btn btn-ghost btn-sm">‹ Voltar</button>
+                <div style="display:flex; gap:8px;">
+                  <button id="btn-wiz-eject" class="btn btn-surface">Ejetar SD</button>
+                  <button id="btn-wiz-next-3" class="btn btn-white">SD reconectado · Avançar ›</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 4: Restore Games -->
+            <div id="wiz-panel-4" class="surface-card stack-md hidden">
+              <div class="wiz-head">
+                <strong>Etapa 4 · Devolver jogos e saves</strong>
+                <span id="wiz-s4-status" class="field-chip">Pronto</span>
+              </div>
+              <div class="wiz-row">
+                <input type="text" id="wiz-restore-path" class="dt-input grow" placeholder="Backup criado na Etapa 1..." readonly />
+                <button id="btn-wiz-pick-bkp" class="btn btn-surface btn-sm">Alterar...</button>
+              </div>
+              <div id="wiz-s4-info" class="small muted">Jogos, saves, BIOS, ports e temas serão restaurados sem sobrescrever o DTB/Boot do novo sistema.</div>
+              <div class="wiz-footer">
+                <button id="btn-wiz-back-4" class="btn btn-ghost btn-sm">‹ Voltar</button>
+                <div style="display:flex; gap:8px;">
+                  <button id="btn-wiz-reset" class="btn btn-ghost btn-sm">Reiniciar fluxo</button>
+                  <button id="btn-wiz-run-4" class="btn btn-white">Restaurar Jogos</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: CREATE MODULAR BACKUP (WITH 1-CLICK PRESETS) -->
+          <div id="backup-pane-create" class="stack-md hidden">
+            <div class="preset-row" id="backup-presets">
+              <button class="preset-card" data-bkp-preset="dtb">
+                <strong>Só DTB</strong>
+                <span class="small muted">Tela e boot</span>
+              </button>
+              <button class="preset-card active" data-bkp-preset="games">
+                <strong>Jogos e Saves</strong>
+                <span class="small muted">ROMs, BIOS, saves</span>
+              </button>
+              <button class="preset-card" data-bkp-preset="full">
+                <strong>Completo</strong>
+                <span class="small muted">Tudo do cartão</span>
+              </button>
+              <button class="preset-card" data-bkp-preset="system">
+                <strong>Cópia do SO</strong>
+                <span class="small muted">BOOT + Linux (.img.gz)</span>
+              </button>
+              <button class="preset-card" data-bkp-preset="custom">
+                <strong>Personalizado</strong>
+                <span class="small muted">Escolher itens</span>
+              </button>
+            </div>
+
+            <div class="surface-card backup-config-row">
+              <div class="field grow">
+                <label class="small muted" for="backup-name-input">Nome</label>
+                <input type="text" id="backup-name-input" class="dt-input" placeholder="R36S_Backup_..." />
+              </div>
+              <div class="field grow">
+                <label class="small muted" for="backup-dest-input">Destino</label>
+                <div style="display:flex; gap:6px;">
+                  <input type="text" id="backup-dest-input" class="dt-input grow" readonly />
+                  <button id="btn-backup-pick-dest" class="btn btn-surface btn-sm">Pasta...</button>
+                </div>
+              </div>
+              <div class="field" id="backup-format-field">
+                <label class="small muted" for="backup-format-select">Formato</label>
+                <select id="backup-format-select" class="dt-select">
+                  <option value="folder">Pasta</option>
+                  <option value="zip">.ZIP</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="backup-custom-details" class="stack-md hidden">
+              <div class="group-divider"><span>Módulos</span></div>
+              <div id="backup-modules-grid" class="backup-mod-grid">
+                <div class="empty-inline">Conecte um cartão SD.</div>
+              </div>
+
+              <div class="group-divider" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span>Consoles</span>
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                  <label class="dt-chk"><input type="checkbox" id="backup-inc-images" checked /><span>Capas</span></label>
+                  <label class="dt-chk"><input type="checkbox" id="backup-inc-videos" /><span>Vídeos</span></label>
+                  <button id="btn-backup-sel-all-con" class="btn btn-ghost btn-sm">Todos</button>
+                  <button id="btn-backup-sel-none-con" class="btn btn-ghost btn-sm">Limpar</button>
+                </div>
+              </div>
+              <div id="backup-consoles-grid" class="backup-mod-grid"></div>
+            </div>
+
+            <div class="backup-action-bar surface-card">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span class="small muted">Estimado:</span>
+                <strong id="backup-est-size" class="num">0 B</strong>
+                <button id="btn-backup-toggle-details" class="btn btn-ghost btn-sm">Personalizar itens ▾</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btn-backup-sys-snapshot" class="btn btn-white hidden">Salvar Cópia do SO (.img.gz)</button>
+                <button id="btn-backup-start" class="btn btn-white">Iniciar Backup</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB: RESTORE MODULAR BACKUP -->
+          <div id="backup-pane-restore" class="stack-md hidden">
+            <div class="surface-card backup-config-row">
+              <div class="field grow">
+                <label class="small muted" for="restore-source-input">Origem do backup (pasta no molde ou arquivo .ZIP)</label>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <input type="text" id="restore-source-input" class="dt-input grow" placeholder="Selecione uma pasta de backup ou arquivo .zip..." readonly />
+                  <button id="btn-restore-pick-folder" class="btn btn-surface btn-sm">Pasta...</button>
+                  <button id="btn-restore-pick-zip" class="btn btn-surface btn-sm">Arquivo .ZIP...</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="restore-meta-row" class="hidden" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+            <div id="restore-hw-warn" class="pm-log-alert hidden"></div>
+
+            <div id="restore-content-wrap" class="stack-md hidden">
+              <div class="group-divider"><span>Módulos disponíveis no backup</span></div>
+              <div id="restore-modules-grid" class="backup-mod-grid"></div>
+
+              <div class="group-divider"><span>Consoles disponíveis (tradução automática para o SO conectado)</span></div>
+              <div id="restore-consoles-grid" class="backup-mod-grid"></div>
+
+              <div class="backup-action-bar surface-card">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <span class="small muted">Destino no cartão SD:</span>
+                  <code id="restore-target-info">—</code>
+                </div>
+                <button id="btn-restore-start" class="btn btn-white">Restaurar Selecionados</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: OS CATALOG & DIRECT FLASHER -->
+          <div id="backup-pane-os" class="stack-md hidden">
+            <div class="pills-row">
+              <button class="filter-pill active" data-os-tab="compatible">Compatíveis <span id="os-compat-count">0</span></button>
+              <button class="filter-pill" data-os-tab="incompatible">Incompatíveis <span id="os-incompat-count">0</span></button>
+              <button class="filter-pill" data-os-tab="flash">Gravar no SD</button>
+              <button class="filter-pill" data-os-tab="github">+ Adicionar do GitHub</button>
+            </div>
+
+            <div id="os-tab-list-pane" class="stack-sm">
+              <div id="os-list-container" class="clean-list">
+                <div class="empty-inline">Carregando catálogo de sistemas...</div>
+              </div>
+            </div>
+
+            <div id="os-tab-flash-pane" class="hidden stack-md">
+              <div class="surface-card stack-md">
+                <div class="group-divider"><span>1. Imagem do Sistema (.img, .img.gz, .img.xz ou .zip)</span></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <input type="text" id="os-flash-image-input" class="dt-input grow" placeholder="Escolha uma imagem baixada ou uma Cópia do Sistema (.img.gz)..." readonly />
+                  <button id="btn-os-pick-image" class="btn btn-surface btn-sm">Escolher imagem...</button>
+                </div>
+
+                <div class="group-divider"><span>2. Cartão SD de Destino (somente unidades removíveis)</span></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <select id="os-flash-disk-select" class="dt-select grow">
+                    <option value="">Carregando cartões SD removíveis...</option>
+                  </select>
+                  <button id="btn-os-refresh-disks" class="btn btn-surface btn-icon-sm" title="Atualizar unidades removíveis">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+                  </button>
+                </div>
+
+                <div class="group-divider"><span>3. Proteção de Tela (DTB)</span></div>
+                <div class="stack-sm">
+                  <label class="dt-chk"><input type="checkbox" id="os-flash-backup-dtb" checked /><span>Fazer backup automático dos arquivos .dtb antes de gravar</span></label>
+                  <label class="dt-chk"><input type="checkbox" id="os-flash-inject-dtb" checked /><span>Injetar .dtb automaticamente após gravar (evita tela preta)</span></label>
+                </div>
+
+                <div class="backup-action-bar" style="padding:10px 0 0; border-top:1px solid var(--border); background:transparent;">
+                  <span class="small muted">Discos internos e C: são bloqueados automaticamente.</span>
+                  <button id="btn-os-start-flash" class="btn btn-white">Gravar Sistema no Cartão SD</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="os-tab-github-pane" class="hidden stack-md">
+              <div class="group-divider"><span>Adicionar firmware da comunidade via GitHub</span></div>
+              <div class="github-add-row">
+                <input type="text" id="input-github-repo" class="dt-input grow" placeholder="Ex.: https://github.com/lcdyk0517/arkos4clone ou usuario/repositorio" />
+                <select id="select-github-target" class="dt-select">
+                  <option value="universal">Original e Clone</option>
+                  <option value="clone_k36">Somente Clone (K36)</option>
+                  <option value="original_r36s">Somente R36S Original</option>
+                </select>
+                <button id="btn-github-lookup" class="btn btn-white btn-sm">Adicionar &amp; Buscar Release</button>
+              </div>
+              <div id="github-preview-box"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: DOWNLOADS (DEDICATED HYDRA-STYLE MANAGER) ==================== -->
+      <section id="view-downloads" class="view view-tight">
+        <div class="pm-header-bar">
+          <div class="pm-header-left">
+            <h1>Downloads</h1>
+            <span id="downloads-view-count" class="field-chip">0 itens</span>
+          </div>
+          <div class="head-actions">
+            <button id="btn-downloads-clear-done" class="btn btn-surface btn-sm">Limpar concluídos</button>
+          </div>
+        </div>
+        <div class="lib-content-scroll">
+          <div id="downloads-view-list" class="stack-sm">
+            <div class="empty-inline">Nenhum download ou instalação recente.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: CONFIGURAÇÕES (PCSX2-GRADE ORGANIZATION) ==================== -->
+      <section id="view-settings" class="view view-tight">
+        <div class="pcsx-settings">
+          <div class="pcsx-settings-nav">
+            <button class="pcsx-tab active" data-stab="general">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/></svg>
+              <span>Interface &amp; Geral</span>
+            </button>
+            <button class="pcsx-tab" data-stab="scraper">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Capas (Scraper)</span>
+            </button>
+            <button class="pcsx-tab" data-stab="paths">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Pastas Portáteis</span>
+            </button>
+            <button class="pcsx-tab" data-stab="community">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <span>Comunidade</span>
+            </button>
+          </div>
+
+          <form id="settings-form" class="pcsx-settings-main">
+            <div class="pcsx-settings-scroll">
+              <div class="settings-pane active" id="stab-general">
+                <div class="group-divider"><span>Comportamento da Biblioteca</span></div>
+                <div class="pcsx-grid-2">
+                  <label class="dt-chk"><input type="checkbox" id="cfg-show-titles" checked /><span>Exibir títulos abaixo das capas</span></label>
+                  <label class="dt-chk"><input type="checkbox" id="cfg-auto-scrape" /><span>Baixar capa ao importar ROMs</span></label>
+                </div>
+              </div>
+
+              <div class="settings-pane" id="stab-scraper">
+                <div class="group-divider"><span>Libretro Thumbnails (GitHub)</span></div>
+                <div class="pcsx-row">
+                  <label for="cfg-art-type">Tipo de arte padrão:</label>
+                  <select id="cfg-art-type" class="dt-select">
+                    <option value="Named_Boxarts">Boxart / Capa</option>
+                    <option value="Named_Snaps">Screenshot do jogo</option>
+                    <option value="Named_Titles">Tela de título</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="settings-pane" id="stab-paths">
+                <div class="path-row-block">
+                  <div class="small muted">Perfil de estrutura de pastas do cartão SD (automático)</div>
+                  <select id="select-profile" class="dt-select" style="max-width:380px;"></select>
+                </div>
+                <div class="group-divider"><span>Diretórios Portáteis do R36Studio</span></div>
+                <div class="path-row-block">
+                  <div class="small muted">Pasta raiz portátil (config.json, profiles/, database/)</div>
+                  <div class="path-row">
+                    <input type="text" id="path-app-root" class="dt-input grow" readonly />
+                    <button type="button" id="btn-open-app-root" class="btn btn-surface btn-sm">Abrir...</button>
+                  </div>
+                </div>
+                <div class="path-row-block">
+                  <div class="small muted">Diretório de Backups (Boot / DTB)</div>
+                  <div class="path-row">
+                    <input type="text" id="path-backups-dir" class="dt-input grow" readonly />
+                    <button type="button" id="btn-open-backups-dir" class="btn btn-surface btn-sm">Abrir...</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-pane" id="stab-community">
+                <div class="group-divider"><span>Projeto Open-Source</span></div>
+                <div class="path-row-block">
+                  <div class="small muted">Repositório GitHub</div>
+                  <input type="url" id="cfg-repo-url" class="dt-input" style="width:100%;" />
+                </div>
+              </div>
+            </div>
+
+            <div class="pcsx-settings-footer">
+              <button type="button" id="btn-restore-defaults" class="btn btn-surface">Restaurar Padrões</button>
+              <button type="submit" class="btn btn-white">Salvar</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <!-- FLOATING FROSTED RESIZABLE RIGHT DRAWER (Filters OR Game Properties) -->
+    <aside id="right-drawer" class="right-drawer hidden">
+      <div id="drawer-resizer" class="drawer-resizer" title="Arraste para redimensionar (duplo clique restaura)"></div>
+      <div class="drawer-head">
+        <h3 id="drawer-title">Filtros</h3>
+        <button id="btn-close-drawer" class="icon-btn" title="Fechar">×</button>
+      </div>
+      <div id="drawer-content" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- RIGHT-CLICK CONTEXT MENU (with icons) -->
+  <div id="context-menu" class="context-menu hidden">
+    <button data-ctx="properties">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      <span>Propriedades...</span>
+    </button>
+    <button data-ctx="scrape">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      <span>Baixar capa</span>
+    </button>
+    <button data-ctx="favorite">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      <span>Alternar favorito</span>
+    </button>
+    <button data-ctx="hidden">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+      <span>Ocultar no R36S</span>
+    </button>
+    <div class="menu-sep"></div>
+    <button data-ctx="reveal">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>Abrir no Explorer</span>
+    </button>
+    <button data-ctx="open-portmaster" id="ctx-open-portmaster" class="hidden">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>Ver no PortMaster</span>
+    </button>
+    <button data-ctx="delete" class="danger">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg>
+      <span>Excluir</span>
+    </button>
+  </div>
+
+  <!-- PORTMASTER RIGHT-CLICK CONTEXT MENU -->
+  <div id="pm-context-menu" class="context-menu hidden">
+    <button data-pm-ctx="details">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      <span>Detalhes...</span>
+    </button>
+    <button data-pm-ctx="install" id="pm-ctx-install">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>Baixar e Instalar</span>
+    </button>
+    <button data-pm-ctx="folder" id="pm-ctx-folder">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>Abrir pasta no Explorer</span>
+    </button>
+    <button data-pm-ctx="edit-library" id="pm-ctx-edit-library">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      <span>Editar na Biblioteca</span>
+    </button>
+    <div class="menu-sep"></div>
+    <button data-pm-ctx="site">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      <span>Abrir no PortMaster ↗</span>
+    </button>
+    <button data-pm-ctx="copy-link">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      <span>Copiar link</span>
+    </button>
+    <div class="menu-sep" id="pm-ctx-danger-sep"></div>
+    <button data-pm-ctx="uninstall" id="pm-ctx-uninstall" class="danger">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg>
+      <span>Desinstalar</span>
+    </button>
+  </div>
+
+  <!-- CONSOLE RIGHT-CLICK CONTEXT MENU -->
+  <div id="console-context-menu" class="context-menu hidden">
+    <button data-con-ctx="open" id="con-ctx-open">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      <span>Abrir jogos</span>
+    </button>
+    <button data-con-ctx="add-roms" id="con-ctx-add-roms">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>Adicionar ROMs...</span>
+    </button>
+    <button data-con-ctx="covers" id="con-ctx-covers">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      <span>Gerenciar capas</span>
+    </button>
+    <button data-con-ctx="info" id="con-ctx-info">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      <span>Formatos e informações...</span>
+    </button>
+    <button data-con-ctx="folder" id="con-ctx-folder">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>Abrir pasta no Explorer</span>
+    </button>
+    <button data-con-ctx="create" id="con-ctx-create" class="hidden">
+      <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+      <span>Criar pasta no cartão SD</span>
+    </button>
+  </div>
+
+  <!-- CONSOLE INFO & FORMATS MODAL -->
+  <div id="console-info-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="width:min(500px, 100%);">
+      <div class="section-head">
+        <h2 id="console-info-title">Console</h2>
+        <button id="btn-console-info-close" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+      <div id="console-info-body" class="device-specs-card"></div>
+    </div>
+  </div>
+
+  <!-- ACTIVATE / CREATE CONSOLE MODAL (OFFICIAL R36S CATALOG ONLY + REAL BIOS CHECK) -->
+  <div id="create-console-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="width:min(480px, 100%);">
+      <div class="section-head">
+        <h2>Ativar Console no Cartão SD</h2>
+        <button id="btn-create-console-close" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+      <div class="stack-md">
+        <div class="field">
+          <label for="create-console-select">Console suportado pelo sistema</label>
+          <select id="create-console-select" class="dt-select"></select>
+        </div>
+        <div id="create-console-preview" class="device-specs-card hidden"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+          <button id="btn-create-console-cancel" class="btn btn-surface">Cancelar</button>
+          <button id="btn-create-console-submit" class="btn btn-white" disabled>Criar pasta no SD</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CUSTOM FROSTED CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="width:min(420px, 100%);">
+      <div class="section-head" style="margin-bottom:8px;">
+        <h2 id="confirm-modal-title">Confirmar</h2>
+      </div>
+      <div id="confirm-modal-message" class="small muted" style="margin-bottom:18px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button id="btn-confirm-cancel" class="btn btn-surface">Cancelar</button>
+        <button id="btn-confirm-ok" class="btn btn-danger">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LINUX ES_SYSTEMS.CFG EXPLORER MODAL -->
+  <div id="linux-systems-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="width:min(760px, 100%);">
+      <div class="section-head">
+        <div>
+          <h2 id="linux-systems-title">Sistemas no Linux (es_systems.cfg)</h2>
+          <div id="linux-systems-sub" class="small muted"></div>
+        </div>
+        <button id="btn-linux-systems-close" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
+        <div class="dt-search grow" style="width:auto;">
+          <input type="text" id="linux-systems-search" placeholder="Procurar sistema ou pasta..." />
+          <button id="btn-linux-systems-clear" class="icon-btn hidden" title="Limpar">×</button>
+        </div>
+        <span id="linux-systems-filtered-count" class="small muted"></span>
+      </div>
+      <div id="linux-systems-list" class="changes-list" style="max-height:58vh;"></div>
+    </div>
+  </div>
+
+  <!-- TECHNICAL DTB DETAILS MODAL -->
+  <div id="dtb-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog surface-card">
+      <div class="section-head">
+        <h2>Detalhes Técnicos · DTB e Partições</h2>
+        <button id="btn-dtb-modal-close" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+      <div id="dtb-modal-body" class="stack-sm"></div>
+    </div>
+  </div>
+
+  <!-- PENDING CHANGES REVIEW MODAL -->
+  <div id="changes-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog surface-card">
+      <div class="section-head">
+        <h2>Revisar e Salvar no Cartão SD</h2>
+        <button id="btn-changes-modal-close" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+      <div id="changes-modal-list" class="changes-list"></div>
+      <div class="changes-modal-footer">
+        <button id="btn-changes-discard" class="btn btn-ghost btn-sm">Descartar tudo</button>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-changes-cancel" class="btn btn-surface btn-sm">Voltar</button>
+          <button id="btn-changes-apply" class="btn btn-white btn-sm">Confirmar e Gravar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PORTMASTER DETAIL MODAL -->
+  <div id="pm-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog surface-card">
+      <div class="section-head">
+        <div>
+          <h2 id="pm-modal-title">Port</h2>
+          <div id="pm-modal-badges" class="pm-badges"></div>
+        </div>
+        <button id="btn-pm-modal-close" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+      <div id="pm-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

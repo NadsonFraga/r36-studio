@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "systems": [
+    {
+      "id": "arkos_aeolusux",
+      "name": "ArkOS (Build Comunitária AeolusUX)",
+      "target_hardware": ["original_r36s"],
+      "status": "recommended_original",
+      "summary": "Build mais popular do ArkOS para R36S originais, com seletor integrado de painéis DTB e suporte completo ao PortMaster.",
+      "homepage": "https://github.com/AeolusUX/ArkOS-R3XS",
+      "profile_id": "arkos"
+    },
+    {
+      "id": "arkos4clone",
+      "name": "ArkOS4Clone (lcdyk0517)",
+      "target_hardware": ["clone_k36"],
+      "status": "recommended_clone",
+      "summary": "Build comunitária do ArkOS feita especificamente para clones R36S / K36 (placas EmuELEC), com dtb_selector e correção de controles/áudio.",
+      "homepage": "https://github.com/lcdyk0517/arkos4clone",
+      "profile_id": "arkos"
+    },
+    {
+      "id": "arkos_k36",
+      "name": "ArkOS-K36 (AeolusUX)",
+      "target_hardware": ["clone_k36"],
+      "status": "compatible_clone",
+      "summary": "Build alternativa do ArkOS voltada para placas K36 e variantes de clones baseadas no RK3326.",
+      "homepage": "https://github.com/AeolusUX/ArkOS-K36",
+      "profile_id": "arkos"
+    },
+    {
+      "id": "rocknix_official",
+      "name": "ROCKNIX",
+      "target_hardware": ["original_r36s"],
+      "status": "compatible_original",
+      "summary": "Distribuição Linux mainline focada em emulação (sucessora do JELOS) com RetroArch e EmulationStation atualizados.",
+      "homepage": "https://github.com/ROCKNIX/distribution",
+      "profile_id": "rocknix"
+    },
+    {
+      "id": "amberelec",
+      "name": "AmberELEC",
+      "target_hardware": ["original_r36s"],
+      "status": "compatible_original",
+      "summary": "Sistema pré-configurado e polido com EmulationStation para painéis RG351MP / R36S originais.",
+      "homepage": "https://github.com/AmberELEC/AmberELEC",
+      "profile_id": "amberelec"
+    },
+    {
+      "id": "emuelec_clone",
+      "name": "EmuELEC de Fábrica (OS Original de Clone)",
+      "target_hardware": ["clone_k36"],
+      "status": "stock_clone",
+      "summary": "Sistema que vem pré-instalado na maioria dos clones do R36S. Funciona, mas recomenda-se trocar o cartão genérico de fábrica e migrar para ArkOS4Clone.",
+      "homepage": "https://github.com/EmuELEC/EmuELEC",
+      "profile_id": "emuelec_clone"
+    }
+  ]
+}

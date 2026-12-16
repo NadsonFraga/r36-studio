@@ -1,0 +1,94 @@
+{
+  "id": "amberelec",
+  "name": "AmberELEC",
+  "boot_labels": ["AMBERELEC"],
+  "rom_labels": ["GAMES"],
+  "rom_subpath": "",
+  "bios_folder": "bios",
+  "ports_folder": "ports",
+  "gamelist_filename": "gamelist.xml",
+  "media_folder": "images",
+  "image_suffix": "-image",
+  "systems": [
+    {
+      "id": "psx",
+      "name": "PlayStation 1",
+      "folder": "psx",
+      "extensions": [".chd", ".pbp", ".cue", ".bin", ".iso", ".m3u"],
+      "libretro_system": "Sony - PlayStation",
+      "requires_cue_for_bin": true
+    },
+    {
+      "id": "psp",
+      "name": "PlayStation Portable",
+      "folder": "psp",
+      "extensions": [".iso", ".cso", ".pbp", ".chd"],
+      "libretro_system": "Sony - PlayStation Portable",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "snes",
+      "name": "Super Nintendo (SNES)",
+      "folder": "snes",
+      "extensions": [".sfc", ".smc", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "nes",
+      "name": "Nintendo (NES)",
+      "folder": "nes",
+      "extensions": [".nes", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gba",
+      "name": "Game Boy Advance",
+      "folder": "gba",
+      "extensions": [".gba", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy Advance",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gbc",
+      "name": "Game Boy Color",
+      "folder": "gbc",
+      "extensions": [".gbc", ".gb", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy Color",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gb",
+      "name": "Game Boy",
+      "folder": "gb",
+      "extensions": [".gb", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "megadrive",
+      "name": "Sega Mega Drive / Genesis",
+      "folder": "megadrive",
+      "extensions": [".md", ".smd", ".gen", ".bin", ".zip", ".7z"],
+      "libretro_system": "Sega - Mega Drive - Genesis",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "arcade",
+      "name": "Arcade",
+      "folder": "arcade",
+      "extensions": [".zip", ".7z", ".chd"],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "ports",
+      "name": "Ports (PortMaster)",
+      "folder": "ports",
+      "extensions": [".sh"],
+      "libretro_system": "",
+      "requires_cue_for_bin": false
+    }
+  ]
+}

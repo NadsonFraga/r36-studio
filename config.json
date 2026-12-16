@@ -1,0 +1,16 @@
+{
+  "app_name": "R36Studio",
+  "version": "0.2.0",
+  "theme": "dark",
+  "auto_backup_dtb": true,
+  "auto_scrape_on_import": true,
+  "scraper_source": "libretro",
+  "scraper_art_type": "Named_Boxarts",
+  "last_selected_rom_root": "E:\\",
+  "last_selected_boot_root": "D:\\",
+  "custom_os_repos": [],
+  "community": {
+    "repository_url": "https://github.com/your-username/R36Studio",
+    "issues_url": "https://github.com/your-username/R36Studio/issues"
+  }
+}

@@ -1,0 +1,1877 @@
+{
+  "schema_version": "1.0",
+  "description": "Unified R36S supported consoles catalog shared across ArkOS, EmuELEC, ROCKNIX, and AmberELEC.",
+  "ignored_folders": [
+    "bios",
+    "themes",
+    "tools",
+    "saves",
+    "savestates",
+    "states",
+    "cheats",
+    "bezels",
+    "overlays",
+    "shaders",
+    "screenshots",
+    "launchimages",
+    "movies",
+    "videos",
+    "music",
+    "bgmusic",
+    "backup",
+    "backups",
+    "logs",
+    "windows",
+    "autostart",
+    "retroarch",
+    "emulationstation",
+    "downloads",
+    "update",
+    "updates",
+    "system volume information",
+    "$recycle.bin",
+    "lost+found",
+    "found.000",
+    "config",
+    "scripts",
+    "portmaster",
+    "media",
+    "images",
+    "downloaded_images",
+    "bgm",
+    "ports_scripts",
+    "port_scripts",
+    "roms_backup",
+    "bios_backup"
+  ],
+  "consoles": [
+    {
+      "id": "psx",
+      "name": "PlayStation 1",
+      "manufacturer": "Sony",
+      "folder": "psx",
+      "aliases": [
+        "ps1",
+        "ps",
+        "playstation"
+      ],
+      "extensions": [
+        ".chd",
+        ".pbp",
+        ".cue",
+        ".bin",
+        ".iso",
+        ".m3u",
+        ".img"
+      ],
+      "signature_extensions": [
+        ".pbp"
+      ],
+      "libretro_system": "Sony - PlayStation",
+      "requires_cue_for_bin": true,
+      "release_year": 1994,
+      "bios_files": [
+        "scph1001.bin",
+        "scph5501.bin",
+        "scph5500.bin",
+        "scph5502.bin",
+        "psxonpsp660.bin",
+        "scph7001.bin"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "psp",
+      "name": "PlayStation Portable",
+      "manufacturer": "Sony",
+      "folder": "psp",
+      "aliases": [
+        "pspminis"
+      ],
+      "extensions": [
+        ".iso",
+        ".cso",
+        ".pbp",
+        ".chd"
+      ],
+      "signature_extensions": [
+        ".cso"
+      ],
+      "libretro_system": "Sony - PlayStation Portable",
+      "requires_cue_for_bin": false,
+      "release_year": 2004,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "snes",
+      "name": "Super Nintendo (SNES)",
+      "manufacturer": "Nintendo",
+      "folder": "snes",
+      "aliases": [
+        "superfamicom",
+        "snesmsu1"
+      ],
+      "extensions": [
+        ".sfc",
+        ".smc",
+        ".fig",
+        ".swc",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".sfc",
+        ".smc"
+      ],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false,
+      "release_year": 1990,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "sfc",
+      "name": "Super Famicom (SFC)",
+      "manufacturer": "Nintendo",
+      "folder": "sfc",
+      "aliases": [],
+      "extensions": [
+        ".sfc",
+        ".smc",
+        ".fig",
+        ".swc",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false,
+      "release_year": 1990,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "snes-hacks",
+      "name": "SNES Hacks",
+      "manufacturer": "Nintendo",
+      "folder": "snes-hacks",
+      "aliases": [
+        "sneshacks"
+      ],
+      "extensions": [
+        ".sfc",
+        ".smc",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false,
+      "release_year": 1990,
+      "bios_files": [],
+      "supported_os": [
+        "arkos"
+      ]
+    },
+    {
+      "id": "nes",
+      "name": "Nintendo (NES)",
+      "manufacturer": "Nintendo",
+      "folder": "nes",
+      "aliases": [
+        "fc"
+      ],
+      "extensions": [
+        ".nes",
+        ".unf",
+        ".unif",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".nes",
+        ".unf"
+      ],
+      "libretro_system": "Nintendo - Nintendo Entertainment System",
+      "requires_cue_for_bin": false,
+      "release_year": 1983,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "famicom",
+      "name": "Famicom (FC)",
+      "manufacturer": "Nintendo",
+      "folder": "famicom",
+      "aliases": [],
+      "extensions": [
+        ".nes",
+        ".fds",
+        ".unf",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Nintendo - Nintendo Entertainment System",
+      "requires_cue_for_bin": false,
+      "release_year": 1983,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "fds",
+      "name": "Famicom Disk System",
+      "manufacturer": "Nintendo",
+      "folder": "fds",
+      "aliases": [],
+      "extensions": [
+        ".fds",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".fds"
+      ],
+      "libretro_system": "Nintendo - Family Computer Disk System",
+      "requires_cue_for_bin": false,
+      "release_year": 1986,
+      "bios_files": [
+        "disksys.rom"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "n64",
+      "name": "Nintendo 64",
+      "manufacturer": "Nintendo",
+      "folder": "n64",
+      "aliases": [
+        "n64dd"
+      ],
+      "extensions": [
+        ".z64",
+        ".n64",
+        ".v64",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".z64",
+        ".n64",
+        ".v64"
+      ],
+      "libretro_system": "Nintendo - Nintendo 64",
+      "requires_cue_for_bin": false,
+      "release_year": 1996,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "nds",
+      "name": "Nintendo DS",
+      "manufacturer": "Nintendo",
+      "folder": "nds",
+      "aliases": [
+        "ds"
+      ],
+      "extensions": [
+        ".nds",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".nds"
+      ],
+      "libretro_system": "Nintendo - Nintendo DS",
+      "requires_cue_for_bin": false,
+      "release_year": 2004,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "gba",
+      "name": "Game Boy Advance",
+      "manufacturer": "Nintendo",
+      "folder": "gba",
+      "aliases": [
+        "gbah"
+      ],
+      "extensions": [
+        ".gba",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".gba"
+      ],
+      "libretro_system": "Nintendo - Game Boy Advance",
+      "requires_cue_for_bin": false,
+      "release_year": 2001,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "gbc",
+      "name": "Game Boy Color",
+      "manufacturer": "Nintendo",
+      "folder": "gbc",
+      "aliases": [
+        "gbch"
+      ],
+      "extensions": [
+        ".gbc",
+        ".gb",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".gbc"
+      ],
+      "libretro_system": "Nintendo - Game Boy Color",
+      "requires_cue_for_bin": false,
+      "release_year": 1998,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "gb",
+      "name": "Game Boy",
+      "manufacturer": "Nintendo",
+      "folder": "gb",
+      "aliases": [
+        "gbh",
+        "sgb"
+      ],
+      "extensions": [
+        ".gb",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".gb"
+      ],
+      "libretro_system": "Nintendo - Game Boy",
+      "requires_cue_for_bin": false,
+      "release_year": 1989,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "virtualboy",
+      "name": "Virtual Boy",
+      "manufacturer": "Nintendo",
+      "folder": "virtualboy",
+      "aliases": [
+        "vb"
+      ],
+      "extensions": [
+        ".vb",
+        ".vboy",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".vb",
+        ".vboy"
+      ],
+      "libretro_system": "Nintendo - Virtual Boy",
+      "requires_cue_for_bin": false,
+      "release_year": 1995,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "pokemini",
+      "name": "Pokémon Mini",
+      "manufacturer": "Nintendo",
+      "folder": "pokemini",
+      "aliases": [],
+      "extensions": [
+        ".min",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".min"
+      ],
+      "libretro_system": "Nintendo - Pokemon Mini",
+      "requires_cue_for_bin": false,
+      "release_year": 2001,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "gameandwatch",
+      "name": "Game & Watch",
+      "manufacturer": "Nintendo",
+      "folder": "gameandwatch",
+      "aliases": [
+        "gw"
+      ],
+      "extensions": [
+        ".mgw",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".mgw"
+      ],
+      "libretro_system": "Handheld Electronic Game",
+      "requires_cue_for_bin": false,
+      "release_year": 1980,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "megadrive",
+      "name": "Sega Mega Drive",
+      "manufacturer": "Sega",
+      "folder": "megadrive",
+      "aliases": [
+        "md",
+        "megadrive-japan"
+      ],
+      "extensions": [
+        ".md",
+        ".smd",
+        ".gen",
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".md",
+        ".smd",
+        ".gen"
+      ],
+      "libretro_system": "Sega - Mega Drive - Genesis",
+      "requires_cue_for_bin": false,
+      "release_year": 1988,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "genesis",
+      "name": "Sega Genesis",
+      "manufacturer": "Sega",
+      "folder": "genesis",
+      "aliases": [],
+      "extensions": [
+        ".md",
+        ".smd",
+        ".gen",
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Sega - Mega Drive - Genesis",
+      "requires_cue_for_bin": false,
+      "release_year": 1989,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "mastersystem",
+      "name": "Sega Master System",
+      "manufacturer": "Sega",
+      "folder": "mastersystem",
+      "aliases": [
+        "sms"
+      ],
+      "extensions": [
+        ".sms",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".sms"
+      ],
+      "libretro_system": "Sega - Master System - Mark III",
+      "requires_cue_for_bin": false,
+      "release_year": 1985,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "gamegear",
+      "name": "Sega Game Gear",
+      "manufacturer": "Sega",
+      "folder": "gamegear",
+      "aliases": [
+        "gg"
+      ],
+      "extensions": [
+        ".gg",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".gg"
+      ],
+      "libretro_system": "Sega - Game Gear",
+      "requires_cue_for_bin": false,
+      "release_year": 1990,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "sega32x",
+      "name": "Sega 32X",
+      "manufacturer": "Sega",
+      "folder": "sega32x",
+      "aliases": [
+        "32x"
+      ],
+      "extensions": [
+        ".32x",
+        ".smd",
+        ".bin",
+        ".md",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".32x"
+      ],
+      "libretro_system": "Sega - 32X",
+      "requires_cue_for_bin": false,
+      "release_year": 1994,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "segacd",
+      "name": "Sega CD / Mega-CD",
+      "manufacturer": "Sega",
+      "folder": "segacd",
+      "aliases": [
+        "megacd"
+      ],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".iso",
+        ".bin",
+        ".m3u"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Sega - Mega-CD - Sega CD",
+      "requires_cue_for_bin": true,
+      "release_year": 1991,
+      "bios_files": [
+        "bios_cd_u.bin",
+        "bios_cd_e.bin",
+        "bios_cd_j.bin"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "saturn",
+      "name": "Sega Saturn",
+      "manufacturer": "Sega",
+      "folder": "saturn",
+      "aliases": [],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".iso",
+        ".bin",
+        ".m3u",
+        ".mds"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Sega - Saturn",
+      "requires_cue_for_bin": true,
+      "release_year": 1994,
+      "bios_files": [
+        "saturn_bios.bin",
+        "sega_101.bin",
+        "mpr-17933.bin"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "dreamcast",
+      "name": "Sega Dreamcast",
+      "manufacturer": "Sega",
+      "folder": "dreamcast",
+      "aliases": [
+        "dc"
+      ],
+      "extensions": [
+        ".chd",
+        ".cdi",
+        ".gdi",
+        ".cue",
+        ".m3u"
+      ],
+      "signature_extensions": [
+        ".cdi",
+        ".gdi"
+      ],
+      "libretro_system": "Sega - Dreamcast",
+      "requires_cue_for_bin": false,
+      "release_year": 1998,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "sg1000",
+      "name": "Sega SG-1000",
+      "manufacturer": "Sega",
+      "folder": "sg-1000",
+      "aliases": [
+        "sg1000"
+      ],
+      "extensions": [
+        ".sg",
+        ".sc",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".sg"
+      ],
+      "libretro_system": "Sega - SG-1000",
+      "requires_cue_for_bin": false,
+      "release_year": 1983,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "cps1",
+      "name": "Capcom Play System I",
+      "manufacturer": "Arcade",
+      "folder": "cps1",
+      "aliases": [
+        "capcom"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".fba"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false,
+      "release_year": 1988,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "cps2",
+      "name": "Capcom Play System II",
+      "manufacturer": "Arcade",
+      "folder": "cps2",
+      "aliases": [],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".fba"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false,
+      "release_year": 1993,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "cps3",
+      "name": "Capcom Play System III",
+      "manufacturer": "Arcade",
+      "folder": "cps3",
+      "aliases": [],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".fba"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false,
+      "release_year": 1996,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "fbneo",
+      "name": "FinalBurn Neo",
+      "manufacturer": "Arcade",
+      "folder": "fbneo",
+      "aliases": [
+        "fba",
+        "fbn"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".fba"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false,
+      "release_year": 2000,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "mame",
+      "name": "MAME (Arcade)",
+      "manufacturer": "Arcade",
+      "folder": "mame",
+      "aliases": [
+        "mame-libretro",
+        "mame2010"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".chd"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false,
+      "release_year": 1997,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "mame2003",
+      "name": "MAME 2003",
+      "manufacturer": "Arcade",
+      "folder": "mame2003",
+      "aliases": [
+        "mame2003plus",
+        "mame2003-plus"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false,
+      "release_year": 2003,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "arcade",
+      "name": "Arcade",
+      "manufacturer": "Arcade",
+      "folder": "arcade",
+      "aliases": [
+        "daphne"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".chd",
+        ".fba"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false,
+      "release_year": 1980,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "naomi",
+      "name": "Sega NAOMI",
+      "manufacturer": "Arcade",
+      "folder": "naomi",
+      "aliases": [],
+      "extensions": [
+        ".zip",
+        ".lst",
+        ".bin",
+        ".dat",
+        ".chd"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Sega - NAOMI",
+      "requires_cue_for_bin": false,
+      "release_year": 1998,
+      "bios_files": [
+        "naomi.zip",
+        "dc/naomi.zip"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "atomiswave",
+      "name": "Sammy Atomiswave",
+      "manufacturer": "Arcade",
+      "folder": "atomiswave",
+      "aliases": [],
+      "extensions": [
+        ".zip",
+        ".bin",
+        ".lst",
+        ".chd"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Atomiswave",
+      "requires_cue_for_bin": false,
+      "release_year": 2003,
+      "bios_files": [
+        "awbios.zip",
+        "dc/awbios.zip"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "neogeo",
+      "name": "Neo Geo",
+      "manufacturer": "SNK",
+      "folder": "neogeo",
+      "aliases": [],
+      "extensions": [
+        ".zip",
+        ".7z",
+        ".neo"
+      ],
+      "signature_extensions": [
+        ".neo"
+      ],
+      "libretro_system": "SNK - Neo Geo",
+      "requires_cue_for_bin": false,
+      "release_year": 1990,
+      "bios_files": [
+        "neogeo.zip"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "neogeocd",
+      "name": "Neo Geo CD",
+      "manufacturer": "SNK",
+      "folder": "neocd",
+      "aliases": [
+        "neogeocd"
+      ],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".iso",
+        ".m3u"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "SNK - Neo Geo CD",
+      "requires_cue_for_bin": true,
+      "release_year": 1994,
+      "bios_files": [
+        "neocdz.zip",
+        "neocd.zip",
+        "neocd/neocd_f.rom"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "ngp",
+      "name": "Neo Geo Pocket",
+      "manufacturer": "SNK",
+      "folder": "ngp",
+      "aliases": [],
+      "extensions": [
+        ".ngp",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".ngp"
+      ],
+      "libretro_system": "SNK - Neo Geo Pocket",
+      "requires_cue_for_bin": false,
+      "release_year": 1998,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "ngpc",
+      "name": "Neo Geo Pocket Color",
+      "manufacturer": "SNK",
+      "folder": "ngpc",
+      "aliases": [],
+      "extensions": [
+        ".ngc",
+        ".ngp",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".ngc"
+      ],
+      "libretro_system": "SNK - Neo Geo Pocket Color",
+      "requires_cue_for_bin": false,
+      "release_year": 1999,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "atari2600",
+      "name": "Atari 2600",
+      "manufacturer": "Atari",
+      "folder": "atari2600",
+      "aliases": [
+        "a2600"
+      ],
+      "extensions": [
+        ".a26",
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".a26"
+      ],
+      "libretro_system": "Atari - 2600",
+      "requires_cue_for_bin": false,
+      "release_year": 1977,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "atari5200",
+      "name": "Atari 5200",
+      "manufacturer": "Atari",
+      "folder": "atari5200",
+      "aliases": [
+        "a5200"
+      ],
+      "extensions": [
+        ".a52",
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".a52"
+      ],
+      "libretro_system": "Atari - 5200",
+      "requires_cue_for_bin": false,
+      "release_year": 1982,
+      "bios_files": [
+        "5200.rom"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "atari7800",
+      "name": "Atari 7800",
+      "manufacturer": "Atari",
+      "folder": "atari7800",
+      "aliases": [
+        "a7800"
+      ],
+      "extensions": [
+        ".a78",
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".a78"
+      ],
+      "libretro_system": "Atari - 7800",
+      "requires_cue_for_bin": false,
+      "release_year": 1986,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "atarilynx",
+      "name": "Atari Lynx",
+      "manufacturer": "Atari",
+      "folder": "atarilynx",
+      "aliases": [
+        "lynx"
+      ],
+      "extensions": [
+        ".lnx",
+        ".o",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".lnx"
+      ],
+      "libretro_system": "Atari - Lynx",
+      "requires_cue_for_bin": false,
+      "release_year": 1989,
+      "bios_files": [
+        "lynxboot.img"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "pcengine",
+      "name": "PC Engine / TurboGrafx-16",
+      "manufacturer": "NEC",
+      "folder": "pcengine",
+      "aliases": [
+        "tg16",
+        "pce",
+        "supergrafx"
+      ],
+      "extensions": [
+        ".pce",
+        ".sgx",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".pce",
+        ".sgx"
+      ],
+      "libretro_system": "NEC - PC Engine - TurboGrafx 16",
+      "requires_cue_for_bin": false,
+      "release_year": 1987,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "pcenginecd",
+      "name": "PC Engine CD / TurboGrafx-CD",
+      "manufacturer": "NEC",
+      "folder": "pcenginecd",
+      "aliases": [
+        "tg16cd",
+        "pcecd"
+      ],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".ccd",
+        ".m3u",
+        ".iso"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "NEC - PC Engine CD - TurboGrafx-CD",
+      "requires_cue_for_bin": true,
+      "release_year": 1988,
+      "bios_files": [
+        "syscard3.pce"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "pcfx",
+      "name": "NEC PC-FX",
+      "manufacturer": "NEC",
+      "folder": "pcfx",
+      "aliases": [],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".ccd",
+        ".iso"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "NEC - PC-FX",
+      "requires_cue_for_bin": false,
+      "release_year": 1994,
+      "bios_files": [
+        "pcfx.rom"
+      ],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "wonderswan",
+      "name": "WonderSwan",
+      "manufacturer": "Bandai",
+      "folder": "wonderswan",
+      "aliases": [
+        "ws"
+      ],
+      "extensions": [
+        ".ws",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".ws"
+      ],
+      "libretro_system": "Bandai - WonderSwan",
+      "requires_cue_for_bin": false,
+      "release_year": 1999,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "wonderswancolor",
+      "name": "WonderSwan Color",
+      "manufacturer": "Bandai",
+      "folder": "wonderswancolor",
+      "aliases": [
+        "wsc"
+      ],
+      "extensions": [
+        ".wsc",
+        ".ws",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".wsc"
+      ],
+      "libretro_system": "Bandai - WonderSwan Color",
+      "requires_cue_for_bin": false,
+      "release_year": 2000,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "msx",
+      "name": "MSX",
+      "manufacturer": "Computadores & Indie",
+      "folder": "msx",
+      "aliases": [
+        "msx1"
+      ],
+      "extensions": [
+        ".rom",
+        ".mx1",
+        ".dsk",
+        ".cas",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".mx1"
+      ],
+      "libretro_system": "Microsoft - MSX",
+      "requires_cue_for_bin": false,
+      "release_year": 1983,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "msx2",
+      "name": "MSX2",
+      "manufacturer": "Computadores & Indie",
+      "folder": "msx2",
+      "aliases": [],
+      "extensions": [
+        ".rom",
+        ".mx2",
+        ".dsk",
+        ".cas",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".mx2"
+      ],
+      "libretro_system": "Microsoft - MSX2",
+      "requires_cue_for_bin": false,
+      "release_year": 1985,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "amiga",
+      "name": "Commodore Amiga",
+      "manufacturer": "Computadores & Indie",
+      "folder": "amiga",
+      "aliases": [
+        "amigacd32"
+      ],
+      "extensions": [
+        ".adf",
+        ".lha",
+        ".hdf",
+        ".chd",
+        ".ipf",
+        ".zip"
+      ],
+      "signature_extensions": [
+        ".adf",
+        ".lha",
+        ".hdf"
+      ],
+      "libretro_system": "Commodore - Amiga",
+      "requires_cue_for_bin": false,
+      "release_year": 1985,
+      "bios_files": [
+        "kick34005.a500",
+        "kick40063.a600",
+        "kick40068.a1200"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "c64",
+      "name": "Commodore 64",
+      "manufacturer": "Computadores & Indie",
+      "folder": "c64",
+      "aliases": [
+        "commodore64"
+      ],
+      "extensions": [
+        ".d64",
+        ".t64",
+        ".prg",
+        ".crt",
+        ".tap",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".d64",
+        ".t64",
+        ".prg"
+      ],
+      "libretro_system": "Commodore - 64",
+      "requires_cue_for_bin": false,
+      "release_year": 1982,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "dos",
+      "name": "DOS (PC)",
+      "manufacturer": "Computadores & Indie",
+      "folder": "dos",
+      "aliases": [
+        "pc",
+        "dosbox"
+      ],
+      "extensions": [
+        ".dosz",
+        ".zip",
+        ".exe",
+        ".bat",
+        ".com",
+        ".conf"
+      ],
+      "signature_extensions": [
+        ".dosz"
+      ],
+      "libretro_system": "DOS",
+      "requires_cue_for_bin": false,
+      "release_year": 1981,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "coleco",
+      "name": "ColecoVision",
+      "manufacturer": "Computadores & Indie",
+      "folder": "coleco",
+      "aliases": [
+        "colecovision"
+      ],
+      "extensions": [
+        ".col",
+        ".rom",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".col"
+      ],
+      "libretro_system": "Coleco - ColecoVision",
+      "requires_cue_for_bin": false,
+      "release_year": 1982,
+      "bios_files": [
+        "colecovision.rom"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "intellivision",
+      "name": "Intellivision",
+      "manufacturer": "Computadores & Indie",
+      "folder": "intellivision",
+      "aliases": [
+        "intv"
+      ],
+      "extensions": [
+        ".int",
+        ".bin",
+        ".rom",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".int"
+      ],
+      "libretro_system": "Mattel - Intellivision",
+      "requires_cue_for_bin": false,
+      "release_year": 1979,
+      "bios_files": [
+        "exec.bin",
+        "grom.bin"
+      ],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "vectrex",
+      "name": "Vectrex",
+      "manufacturer": "Computadores & Indie",
+      "folder": "vectrex",
+      "aliases": [],
+      "extensions": [
+        ".vec",
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".vec"
+      ],
+      "libretro_system": "GCE - Vectrex",
+      "requires_cue_for_bin": false,
+      "release_year": 1982,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "odyssey2",
+      "name": "Odyssey 2 / Videopac",
+      "manufacturer": "Computadores & Indie",
+      "folder": "odyssey2",
+      "aliases": [
+        "videopac"
+      ],
+      "extensions": [
+        ".bin",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [],
+      "libretro_system": "Magnavox - Odyssey2",
+      "requires_cue_for_bin": false,
+      "release_year": 1978,
+      "bios_files": [
+        "o2rom.bin"
+      ],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "supervision",
+      "name": "Watara Supervision",
+      "manufacturer": "Computadores & Indie",
+      "folder": "supervision",
+      "aliases": [],
+      "extensions": [
+        ".sv",
+        ".zip",
+        ".7z"
+      ],
+      "signature_extensions": [
+        ".sv"
+      ],
+      "libretro_system": "Watara - Supervision",
+      "requires_cue_for_bin": false,
+      "release_year": 1992,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "pico",
+      "name": "PICO-8",
+      "manufacturer": "Computadores & Indie",
+      "folder": "pico-8",
+      "aliases": [
+        "pico8",
+        "pico"
+      ],
+      "extensions": [
+        ".p8",
+        ".png",
+        ".zip"
+      ],
+      "signature_extensions": [
+        ".p8"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 2015,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "tic80",
+      "name": "TIC-80",
+      "manufacturer": "Computadores & Indie",
+      "folder": "tic80",
+      "aliases": [
+        "tic-80"
+      ],
+      "extensions": [
+        ".tic",
+        ".zip"
+      ],
+      "signature_extensions": [
+        ".tic"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 2017,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "scummvm",
+      "name": "ScummVM",
+      "manufacturer": "Computadores & Indie",
+      "folder": "scummvm",
+      "aliases": [],
+      "extensions": [
+        ".scummvm",
+        ".svm"
+      ],
+      "signature_extensions": [
+        ".scummvm",
+        ".svm"
+      ],
+      "libretro_system": "ScummVM",
+      "requires_cue_for_bin": false,
+      "release_year": 2001,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "easyrpg",
+      "name": "EasyRPG",
+      "manufacturer": "Computadores & Indie",
+      "folder": "easyrpg",
+      "aliases": [],
+      "extensions": [
+        ".easyrpg",
+        ".ldb",
+        ".zip"
+      ],
+      "signature_extensions": [
+        ".easyrpg",
+        ".ldb"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 2013,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "openbor",
+      "name": "OpenBOR",
+      "manufacturer": "Computadores & Indie",
+      "folder": "openbor",
+      "aliases": [],
+      "extensions": [
+        ".pak",
+        ".bor"
+      ],
+      "signature_extensions": [
+        ".bor"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 2004,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "ports",
+      "name": "PortMaster (Ports)",
+      "manufacturer": "Computadores & Indie",
+      "folder": "ports",
+      "aliases": [],
+      "extensions": [
+        ".sh",
+        ".port"
+      ],
+      "signature_extensions": [
+        ".port"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 2021,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "emuelec_clone",
+        "rocknix",
+        "amberelec"
+      ]
+    },
+    {
+      "id": "alg",
+      "name": "American Laser Games",
+      "manufacturer": "Arcade",
+      "folder": "alg",
+      "aliases": [],
+      "extensions": [
+        ".alg",
+        ".daphne",
+        ".singe",
+        ".zip"
+      ],
+      "signature_extensions": [
+        ".alg",
+        ".singe"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 1990,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix"
+      ]
+    },
+    {
+      "id": "j2me",
+      "name": "Java ME (Celular)",
+      "manufacturer": "Computadores & Indie",
+      "folder": "j2me",
+      "aliases": [],
+      "extensions": [
+        ".jar",
+        ".jad"
+      ],
+      "signature_extensions": [
+        ".jar"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 2001,
+      "bios_files": [],
+      "supported_os": [
+        "arkos"
+      ]
+    },
+    {
+      "id": "wolf",
+      "name": "Wolfenstein 3D (ECWolf)",
+      "manufacturer": "Computadores & Indie",
+      "folder": "wolf",
+      "aliases": [
+        "ecwolf"
+      ],
+      "extensions": [
+        ".ecwolf",
+        ".wl6",
+        ".sod",
+        ".pk3"
+      ],
+      "signature_extensions": [
+        ".ecwolf",
+        ".wl6"
+      ],
+      "libretro_system": "",
+      "requires_cue_for_bin": false,
+      "release_year": 1992,
+      "bios_files": [],
+      "supported_os": [
+        "arkos",
+        "rocknix",
+        "amberelec"
+      ]
+    }
+  ]
+}

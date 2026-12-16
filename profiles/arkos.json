@@ -1,0 +1,263 @@
+{
+  "id": "arkos",
+  "name": "ArkOS (Original / AeolusUX / ArkOS4Clone / ArkOS-K36)",
+  "boot_labels": ["BOOT"],
+  "rom_labels": ["EASYROMS"],
+  "rom_subpath": "",
+  "bios_folder": "bios",
+  "ports_folder": "ports",
+  "gamelist_filename": "gamelist.xml",
+  "media_folder": "images",
+  "media_folders": [
+    "images",
+    "downloaded_images",
+    "image",
+    "media/images",
+    "media/box2d",
+    "media",
+    "snap"
+  ],
+  "image_suffix": "-image",
+  "systems": [
+    {
+      "id": "psx",
+      "name": "PlayStation 1",
+      "folder": "psx",
+      "extensions": [".chd", ".pbp", ".cue", ".bin", ".iso", ".m3u"],
+      "libretro_system": "Sony - PlayStation",
+      "requires_cue_for_bin": true
+    },
+    {
+      "id": "psp",
+      "name": "PlayStation Portable",
+      "folder": "psp",
+      "extensions": [".iso", ".cso", ".pbp", ".chd"],
+      "libretro_system": "Sony - PlayStation Portable",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "snes",
+      "name": "Super Nintendo (SNES)",
+      "folder": "snes",
+      "extensions": [".sfc", ".smc", ".fig", ".swc", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "sfc",
+      "name": "Super Famicom (SFC)",
+      "folder": "sfc",
+      "extensions": [".sfc", ".smc", ".fig", ".swc", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "snes-hacks",
+      "name": "SNES Hacks",
+      "folder": "snes-hacks",
+      "extensions": [".sfc", ".smc", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "nes",
+      "name": "Nintendo (NES)",
+      "folder": "nes",
+      "extensions": [".nes", ".unf", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "famicom",
+      "name": "Famicom (FC)",
+      "folder": "famicom",
+      "extensions": [".nes", ".fds", ".unf", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "n64",
+      "name": "Nintendo 64",
+      "folder": "n64",
+      "extensions": [".z64", ".n64", ".v64", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo 64",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "nds",
+      "name": "Nintendo DS",
+      "folder": "nds",
+      "extensions": [".nds", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo DS",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gba",
+      "name": "Game Boy Advance",
+      "folder": "gba",
+      "extensions": [".gba", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy Advance",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gbc",
+      "name": "Game Boy Color",
+      "folder": "gbc",
+      "extensions": [".gbc", ".gb", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy Color",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gb",
+      "name": "Game Boy",
+      "folder": "gb",
+      "extensions": [".gb", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "megadrive",
+      "name": "Sega Mega Drive",
+      "folder": "megadrive",
+      "extensions": [".md", ".smd", ".gen", ".bin", ".zip", ".7z"],
+      "libretro_system": "Sega - Mega Drive - Genesis",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "genesis",
+      "name": "Sega Genesis",
+      "folder": "genesis",
+      "extensions": [".md", ".smd", ".gen", ".bin", ".zip", ".7z"],
+      "libretro_system": "Sega - Mega Drive - Genesis",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "mastersystem",
+      "name": "Sega Master System",
+      "folder": "mastersystem",
+      "extensions": [".sms", ".zip", ".7z"],
+      "libretro_system": "Sega - Master System - Mark III",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gamegear",
+      "name": "Sega Game Gear",
+      "folder": "gamegear",
+      "extensions": [".gg", ".zip", ".7z"],
+      "libretro_system": "Sega - Game Gear",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "dreamcast",
+      "name": "Sega Dreamcast",
+      "folder": "dreamcast",
+      "extensions": [".chd", ".cdi", ".gdi"],
+      "libretro_system": "Sega - Dreamcast",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "cps1",
+      "name": "Capcom Play System I (CPS-1)",
+      "folder": "cps1",
+      "extensions": [".zip", ".7z"],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "cps2",
+      "name": "Capcom Play System II (CPS-2)",
+      "folder": "cps2",
+      "extensions": [".zip", ".7z"],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "cps3",
+      "name": "Capcom Play System III (CPS-3)",
+      "folder": "cps3",
+      "extensions": [".zip", ".7z"],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "mame",
+      "name": "MAME (Arcade)",
+      "folder": "mame",
+      "extensions": [".zip", ".7z", ".chd"],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "mame2003",
+      "name": "MAME 2003",
+      "folder": "mame2003",
+      "extensions": [".zip", ".7z", ".chd"],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "arcade",
+      "name": "Arcade (FBNeo / MAME)",
+      "folder": "arcade",
+      "extensions": [".zip", ".7z", ".chd"],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "neogeo",
+      "name": "SNK Neo Geo",
+      "folder": "neogeo",
+      "extensions": [".zip", ".7z"],
+      "libretro_system": "SNK - Neo Geo",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "neogeocd",
+      "name": "SNK Neo Geo CD",
+      "folder": "neogeocd",
+      "extensions": [".chd", ".cue", ".iso"],
+      "libretro_system": "SNK - Neo Geo CD",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "pcengine",
+      "name": "PC Engine / TurboGrafx-16",
+      "folder": "pcengine",
+      "extensions": [".pce", ".chd", ".cue", ".zip", ".7z"],
+      "libretro_system": "NEC - PC Engine - TurboGrafx 16",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "pico",
+      "name": "PICO-8",
+      "folder": "pico",
+      "extensions": [".p8", ".png", ".zip"],
+      "libretro_system": "",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "scummvm",
+      "name": "ScummVM",
+      "folder": "scummvm",
+      "extensions": [".scummvm", ".svm"],
+      "libretro_system": "ScummVM",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "easyrpg",
+      "name": "EasyRPG",
+      "folder": "easyrpg",
+      "extensions": [".easyrpg", ".zip", ".ldb"],
+      "libretro_system": "",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "ports",
+      "name": "Ports (PortMaster)",
+      "folder": "ports",
+      "extensions": [".sh"],
+      "libretro_system": "",
+      "requires_cue_for_bin": false
+    }
+  ]
+}

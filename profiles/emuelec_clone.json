@@ -1,0 +1,159 @@
+{
+  "id": "emuelec_clone",
+  "name": "EmuELEC de Fábrica (Clones R36S / K36)",
+  "boot_labels": ["EMUELEC", "BOOT"],
+  "rom_labels": ["EE_ROMS", "EEROMS", "GAMES", "EASYROMS"],
+  "rom_subpath": "",
+  "bios_folder": "bios",
+  "ports_folder": "ports",
+  "gamelist_filename": "gamelist.xml",
+  "media_folder": "images",
+  "media_folders": [
+    "images",
+    "downloaded_images",
+    "image",
+    "media/images",
+    "media/box2d",
+    "media",
+    "snap"
+  ],
+  "image_suffix": "-image",
+  "systems": [
+    {
+      "id": "psx",
+      "name": "PlayStation 1",
+      "folder": "psx",
+      "extensions": [".chd", ".pbp", ".cue", ".bin", ".iso", ".m3u"],
+      "libretro_system": "Sony - PlayStation",
+      "requires_cue_for_bin": true
+    },
+    {
+      "id": "psp",
+      "name": "PlayStation Portable",
+      "folder": "psp",
+      "extensions": [".iso", ".cso", ".pbp", ".chd"],
+      "libretro_system": "Sony - PlayStation Portable",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "snes",
+      "name": "Super Nintendo (SNES)",
+      "folder": "snes",
+      "extensions": [".sfc", ".smc", ".fig", ".swc", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Super Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "nes",
+      "name": "Nintendo (NES)",
+      "folder": "nes",
+      "extensions": [".nes", ".unf", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo Entertainment System",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "n64",
+      "name": "Nintendo 64",
+      "folder": "n64",
+      "extensions": [".z64", ".n64", ".v64", ".zip"],
+      "libretro_system": "Nintendo - Nintendo 64",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "nds",
+      "name": "Nintendo DS",
+      "folder": "nds",
+      "extensions": [".nds", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Nintendo DS",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gba",
+      "name": "Game Boy Advance",
+      "folder": "gba",
+      "extensions": [".gba", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy Advance",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gbc",
+      "name": "Game Boy Color",
+      "folder": "gbc",
+      "extensions": [".gbc", ".gb", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy Color",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gb",
+      "name": "Game Boy",
+      "folder": "gb",
+      "extensions": [".gb", ".zip", ".7z"],
+      "libretro_system": "Nintendo - Game Boy",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "megadrive",
+      "name": "Sega Mega Drive / Genesis",
+      "folder": "megadrive",
+      "extensions": [".md", ".smd", ".gen", ".bin", ".zip", ".7z"],
+      "libretro_system": "Sega - Mega Drive - Genesis",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "mastersystem",
+      "name": "Sega Master System",
+      "folder": "mastersystem",
+      "extensions": [".sms", ".zip", ".7z"],
+      "libretro_system": "Sega - Master System - Mark III",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "gamegear",
+      "name": "Sega Game Gear",
+      "folder": "gamegear",
+      "extensions": [".gg", ".zip", ".7z"],
+      "libretro_system": "Sega - Game Gear",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "dreamcast",
+      "name": "Sega Dreamcast",
+      "folder": "dreamcast",
+      "extensions": [".chd", ".cdi", ".gdi"],
+      "libretro_system": "Sega - Dreamcast",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "arcade",
+      "name": "Arcade (FBNeo / MAME)",
+      "folder": "fbneo",
+      "extensions": [".zip", ".7z", ".chd"],
+      "libretro_system": "FBNeo - Arcade Games",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "mame",
+      "name": "MAME",
+      "folder": "mame",
+      "extensions": [".zip", ".7z", ".chd"],
+      "libretro_system": "MAME",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "neogeo",
+      "name": "SNK Neo Geo",
+      "folder": "neogeo",
+      "extensions": [".zip", ".7z"],
+      "libretro_system": "SNK - Neo Geo",
+      "requires_cue_for_bin": false
+    },
+    {
+      "id": "ports",
+      "name": "Ports",
+      "folder": "ports",
+      "extensions": [".sh"],
+      "libretro_system": "",
+      "requires_cue_for_bin": false
+    }
+  ]
+}

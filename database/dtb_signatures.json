@@ -1,0 +1,135 @@
+{
+  "schema_version": "1.0",
+  "description": "Base comunitária de identificação de DTB (Device Tree Blob) para consoles portáteis R36S originais e clones (K36 / RK3326-EVB).",
+  "known_hashes": [
+    {
+      "md5": "6c18b1e9fc295ce2d4dbd824f99ed795",
+      "sha256": "3090b1efb4e3866fcd091556a1f4bb1ca784e00dbe88d1b2b2da0546c1f36a1f",
+      "filename": "rf3536k3ka.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 / R36S-V20)",
+      "panel_name": "Painel K36 Original / Clone Tipo 1",
+      "confidence": "verified",
+      "notes": "DTB de fábrica de clone EmuELEC (107.328 bytes). O ArkOS padrão causa tela preta; use ArkOS4Clone ou ArkOS-K36.",
+      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
+      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+    },
+    {
+      "md5": "ba50c59322aa193ed5bc5a3097bcc236",
+      "filename": "rf3536k3ka.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 / Placa EmuELEC)",
+      "panel_name": "Clone Tipo 1 / Variante K36",
+      "confidence": "verified",
+      "notes": "Lote comum de fábrica do arquivo rf3536k3ka.dtb encontrado em clones com EmuELEC.",
+      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
+      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+    },
+    {
+      "md5": "a7b1d182703b293ad7637d91d048df51",
+      "filename": "rf3536k3ka.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 / Placa EmuELEC)",
+      "panel_name": "Clone Tipo 1 / Variante K36 B",
+      "confidence": "verified",
+      "notes": "Revisão alternativa de fábrica do arquivo rf3536k3ka.dtb.",
+      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
+      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+    }
+  ],
+  "filename_heuristics": [
+    {
+      "pattern": "rf3536k3ka.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 / Placa EmuELEC)",
+      "panel_hint": "Variante K36 / Clone (MD5 exato ainda não cadastrado)",
+      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
+      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+    },
+    {
+      "pattern": "rk3326-evb-lp3-v12-linux.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (RK3326-EVB / K36)",
+      "panel_hint": "Painel Clone RK3326 EVB",
+      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
+      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+    },
+    {
+      "pattern": "rk3326-r35s-linux.dtb",
+      "hardware_family": "original_r36s",
+      "classification": "R36S / R35S Original",
+      "panel_hint": "Painel R36S Padrão (Original / Painel 1 a 4)",
+      "compatible_os": ["arkos_aeolusux", "arkos_official", "rocknix_official", "amberelec"],
+      "incompatible_os": ["emuelec_clone"]
+    },
+    {
+      "pattern": "gameconsole-r36s.dtb",
+      "hardware_family": "original_r36s",
+      "classification": "R36S Original (Revisão GameConsole)",
+      "panel_hint": "Painel 4 / Revisão Nova de Tela",
+      "compatible_os": ["arkos_aeolusux", "arkos_official", "rocknix_official", "amberelec"],
+      "incompatible_os": ["emuelec_clone"]
+    },
+    {
+      "pattern": "rg351mp-kernel.dtb",
+      "hardware_family": "original_r36s",
+      "classification": "R36S Original (Kernel DTB ArkOS)",
+      "panel_hint": "DTB Multi-Painel do ArkOS",
+      "compatible_os": ["arkos_aeolusux", "arkos_official", "rocknix_official", "amberelec"],
+      "incompatible_os": ["emuelec_clone"]
+    }
+  ],
+  "binary_string_heuristics": [
+    {
+      "needle": "rk3326-evb-lp3-v12",
+      "hardware_family": "clone_k36",
+      "label": "Assinatura de placa clone Rockchip RK3326 EVB LPDDR3 v12"
+    },
+    {
+      "needle": "rf3536",
+      "hardware_family": "clone_k36",
+      "label": "Assinatura de placa clone RF3536 / K36"
+    },
+    {
+      "needle": "gameconsole,r36s",
+      "hardware_family": "original_r36s",
+      "label": "Assinatura oficial GameConsole R36S"
+    },
+    {
+      "needle": "rk3326-r35s",
+      "hardware_family": "original_r36s",
+      "label": "Assinatura padrão R35S / R36S"
+    },
+    {
+      "needle": "anbernic,rg351mp",
+      "hardware_family": "original_r36s",
+      "label": "RG351MP · R36S Original"
+    },
+    {
+      "needle": "y3506",
+      "hardware_family": "clone_k36",
+      "label": "Soy Sauce · Y3506"
+    },
+    {
+      "needle": "g80c",
+      "hardware_family": "clone_k36",
+      "label": "Clone G80C · K36"
+    },
+    {
+      "needle": "allwinner",
+      "hardware_family": "incompatible_fake",
+      "label": "Allwinner · Incompatível"
+    }
+  ],
+  "panel_driver_tokens": [
+    "sitronix,st7703",
+    "ilitek,ili9881c",
+    "nv3051d",
+    "st7701",
+    "jd9365",
+    "rm68200",
+    "otm8009a",
+    "elida,kd35t133",
+    "newvision,nv3051d"
+  ]
+}

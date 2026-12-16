@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+dist/
+build/output/
+*.spec
+.pytest_cache/
+backups/*
+!backups/.gitkeep
+database/portmaster_cache.json
+database/libretro_index/
+database/os_releases_cache.json
+*.log
+.DS_Store
+Thumbs.db
