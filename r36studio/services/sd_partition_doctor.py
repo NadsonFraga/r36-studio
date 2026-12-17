@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import struct
@@ -34,8 +35,26 @@ if __name__ == "__main__":
     if _proj_root not in sys.path:
         sys.path.insert(0, _proj_root)
 
+from r36studio.services.drive_detector import get_volume_identity
+
 ALLOWED_BUS_TYPES = {"USB", "SD", "MMC"}
 FORBIDDEN_BUS_TYPES = {"NVME", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
+CONSOLE_PARTITION_LABELS = {
+    "BOOT",
+    "EASYROMS",
+    "EEROMS",
+    "EE_ROMS",
+    "EMUELEC",
+    "ROCKNIX",
+    "AMBERELEC",
+    "JELOS",
+    "PAN4ELEC",
+    "UNOFFICIALOS",
+    "STORAGE",
+    "DARKOS",
+    "ARKOS",
+}
+CONSOLE_HINT_MBR_TYPES = {0x11, 0x17, 0x83}
 
 GIB = 1024 ** 3
 LARGE_DISK_WARN_BYTES = 256 * GIB
@@ -102,6 +121,101 @@ def validate_safe_external_disk(disk_info: dict[str, Any]) -> tuple[bool, str]:
     if size_bytes <= 0:
         return False, "Tamanho do disco inválido."
     return True, "OK"
+
+
+def compute_disk_fingerprint(disk_info: dict[str, Any]) -> str:
+    """Build a deterministic identity hash combining bus/controller IDs and on-card partition metadata.
+
+    Because USB SD card readers often expose the reader's own UniqueId/SerialNumber (or leave them
+    blank), this fingerprint also binds the card's MBR disk signature / GPT disk GUID, partition
+    offsets/sizes/types, and mounted volume serials so swapping cards in the same reader is caught.
+    """
+    parts = disk_info.get("partitions") or []
+    if isinstance(parts, dict):
+        parts = [parts]
+    part_rows = sorted(
+        [
+            (
+                int(p.get("number") or 0),
+                int(p.get("offset") or 0),
+                int(p.get("size") or 0),
+                str(p.get("mbr_type") if p.get("mbr_type") is not None else ""),
+                str(p.get("gpt_type") or "").strip().lower(),
+                str(p.get("volume_serial") or "").strip().upper(),
+            )
+            for p in parts
+        ]
+    )
+    payload = {
+        "friendly_name": str(disk_info.get("friendly_name") or "").strip(),
+        "bus_type": str(disk_info.get("bus_type") or "").strip().upper(),
+        "size_bytes": int(disk_info.get("size_bytes") or 0),
+        "unique_id": str(disk_info.get("unique_id") or "").strip(),
+        "serial_number": str(disk_info.get("serial_number") or "").strip(),
+        "partition_style": str(disk_info.get("partition_style") or "").strip().upper(),
+        "disk_signature": str(disk_info.get("disk_signature") or "").strip(),
+        "disk_guid": str(disk_info.get("disk_guid") or "").strip().lower(),
+        "partitions": part_rows,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def evaluate_disk_destructive_risk(disk_info: dict[str, Any]) -> dict[str, Any]:
+    """Classify whether a USB/SD/MMC disk carries elevated risk of being a personal HDD/SSD/flash drive.
+
+    Because Windows often reports USB enclosures and card readers as MediaType='Unspecified',
+    this combines multiple signals (size > 256 GiB, MediaType=HDD, NTFS partition, or non-empty
+    disk lacking any handheld/Linux partition markers) and enforces confirmation in the backend.
+    """
+    reasons: list[str] = []
+    size_bytes = int(disk_info.get("size_bytes") or 0)
+    media_type = str(disk_info.get("media_type") or "").strip().upper()
+    parts = disk_info.get("partitions") or []
+    if isinstance(parts, dict):
+        parts = [parts]
+
+    if size_bytes > LARGE_DISK_WARN_BYTES:
+        reasons.append(f"Capacidade acima de 256 GiB ({size_bytes / GIB:.1f} GiB) — pode ser um HD/SSD externo.")
+
+    if media_type == "HDD":
+        reasons.append("Tipo de mídia reportado como disco rígido mecânico (HDD).")
+
+    has_ntfs = False
+    has_console_marker = False
+    for p in parts:
+        fs_win = str(p.get("file_system") or "").strip().upper()
+        fs_eff = str(p.get("effective_fs") or "").strip().upper()
+        sig_fs = str((p.get("signature") or {}).get("fs_type") or "").strip().upper()
+        if "NTFS" in {fs_win, fs_eff, sig_fs}:
+            has_ntfs = True
+
+        lbl = str(p.get("effective_label") or p.get("label") or "").strip().upper()
+        mbr_t = p.get("mbr_type")
+        mbr_int = int(mbr_t) if mbr_t is not None and str(mbr_t) != "" else None
+        gpt_t = str(p.get("gpt_type") or "").strip().lower()
+        if (
+            lbl in CONSOLE_PARTITION_LABELS
+            or (mbr_int is not None and mbr_int in CONSOLE_HINT_MBR_TYPES)
+            or gpt_t == GPT_LINUX_FS_GUID
+            or fs_eff in {"EXT4", "BTRFS", "F2FS", "XFS"}
+            or sig_fs in {"EXT4", "BTRFS", "F2FS", "XFS"}
+        ):
+            has_console_marker = True
+
+    if has_ntfs:
+        reasons.append("Contém partição NTFS (cartões de console RK3326 não usam NTFS — provável HD/pendrive pessoal).")
+
+    if len(parts) > 0 and not has_console_marker and not has_ntfs:
+        reasons.append(
+            "Disco USB já particionado sem marcadores de console (BOOT/EASYROMS/Linux) — "
+            "confirme que não é um pendrive ou SSD externo com dados pessoais."
+        )
+
+    return {
+        "requires_extra_confirmation": len(reasons) > 0,
+        "risk_reasons": reasons,
+    }
 
 
 def check_anomalous_sd_capacity(size_bytes: int) -> Optional[dict[str, Any]]:
@@ -425,6 +539,14 @@ def list_external_disks_detailed() -> list[dict[str, Any]]:
         return []
 
     ps_script = r"""
+$pdMap = @{}
+try {
+    foreach ($pd in (Get-PhysicalDisk -ErrorAction SilentlyContinue)) {
+        if ($null -ne $pd.DeviceId) {
+            $pdMap[[string]$pd.DeviceId] = [string]$pd.MediaType
+        }
+    }
+} catch {}
 $disks = Get-Disk | Where-Object { $_.BusType -in @('USB','SD','MMC') -and -not $_.IsSystem -and -not $_.IsBoot }
 $out = @()
 foreach ($d in $disks) {
@@ -452,11 +574,17 @@ foreach ($d in $disks) {
         }
     }
     if ($letters -contains 'C:') { continue }
+    $mtype = if ($pdMap.ContainsKey([string]$d.Number) -and $pdMap[[string]$d.Number]) { $pdMap[[string]$d.Number] } else { 'Unspecified' }
     $out += [PSCustomObject]@{
         disk_number = [int]$d.Number
         device_path = "\\.\PhysicalDrive$($d.Number)"
         friendly_name = [string]$d.FriendlyName
         bus_type = [string]$d.BusType
+        media_type = [string]$mtype
+        unique_id = if ($d.UniqueId) { [string]$d.UniqueId } else { '' }
+        serial_number = if ($d.SerialNumber) { ([string]$d.SerialNumber).Trim() } else { '' }
+        disk_signature = if ($null -ne $d.Signature) { [string]$d.Signature } else { '' }
+        disk_guid = if ($d.Guid) { [string]$d.Guid } else { '' }
         partition_style = [string]$d.PartitionStyle
         operational_status = [string]$d.OperationalStatus
         size_bytes = [int64]$d.Size
@@ -496,10 +624,17 @@ $out | ConvertTo-Json -Depth 5 -Compress
             parts = [parts]
         enriched_parts = []
         for p in parts:
-            diag = classify_partition(p, style, detected_sig=None)
-            enriched_parts.append({**p, **diag})
+            dl = str(p.get("drive_letter") or "").strip()
+            vol_serial = get_volume_identity(dl).get("volume_serial", "") if dl else ""
+            p_with_serial = {**p, "volume_serial": vol_serial}
+            diag = classify_partition(p_with_serial, style, detected_sig=None)
+            enriched_parts.append({**p_with_serial, **diag})
 
         d["partitions"] = enriched_parts
+        d["disk_fingerprint"] = compute_disk_fingerprint(d)
+        risk = evaluate_disk_destructive_risk(d)
+        d["requires_extra_confirmation"] = risk["requires_extra_confirmation"]
+        d["risk_reasons"] = risk["risk_reasons"]
         d["is_large_external_disk"] = size_bytes > LARGE_DISK_WARN_BYTES
         d["capacity_advisory"] = check_anomalous_sd_capacity(size_bytes)
         d["ghost_gpt_backup_detected"] = False
@@ -558,6 +693,10 @@ def _inspect_disk_signatures_direct(disk_number: int) -> dict[str, Any]:
                 pass
 
     target["partitions"] = enriched_parts
+    target["disk_fingerprint"] = compute_disk_fingerprint(target)
+    risk = evaluate_disk_destructive_risk(target)
+    target["requires_extra_confirmation"] = risk["requires_extra_confirmation"]
+    target["risk_reasons"] = risk["risk_reasons"]
     target["ghost_gpt_backup_detected"] = ghost_gpt_backup
     target["deep_inspected"] = True
     return target
@@ -611,15 +750,56 @@ def _get_partition_drive_letter(disk_number: int, partition_number: int) -> str:
     return str(part.get("drive_letter") or "").strip() if part else ""
 
 
-def _unlock_partition_direct(disk_number: int, partition_number: int) -> dict[str, Any]:
-    """Elevated worker: safely fix hidden/wrong partition type and/or assign drive letter without data loss."""
+def _unlock_partition_direct(
+    disk_number: int,
+    partition_number: int,
+    expected_model: str = "",
+    expected_size_bytes: int = 0,
+    expected_disk_fingerprint: str = "",
+    expected_part_offset: int = -1,
+    expected_part_size: int = -1,
+) -> dict[str, Any]:
+    """Elevated worker: re-verify disk/partition identity under UAC and safely unlock without data loss."""
     inspected = _inspect_disk_signatures_direct(disk_number)
+
+    actual_model = str(inspected.get("friendly_name") or "").strip()
+    actual_size = int(inspected.get("size_bytes") or 0)
+    actual_fp = str(inspected.get("disk_fingerprint") or "") or compute_disk_fingerprint(inspected)
+    if expected_model.strip() and actual_model != expected_model.strip():
+        raise RuntimeError(
+            f"Trava de segurança (UAC): modelo do Disco {disk_number} mudou "
+            f"(esperado '{expected_model}', encontrado '{actual_model}'). Operação cancelada."
+        )
+    if expected_size_bytes > 0 and actual_size != int(expected_size_bytes):
+        raise RuntimeError(
+            f"Trava de segurança (UAC): capacidade do Disco {disk_number} mudou "
+            f"(esperado {expected_size_bytes} B, encontrado {actual_size} B). Operação cancelada."
+        )
+    if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+        raise RuntimeError(
+            f"Trava de segurança (UAC): a identidade/layout do Disco {disk_number} mudou "
+            "(possível troca de cartão SD no leitor). Reescaneie antes de destravar."
+        )
+
     part = next(
         (p for p in (inspected.get("partitions") or []) if int(p["number"]) == int(partition_number)),
         None,
     )
     if not part:
         raise ValueError(f"Partição {partition_number} não encontrada no Disco {disk_number}.")
+
+    actual_part_offset = int(part.get("offset") or 0)
+    actual_part_size = int(part.get("size") or 0)
+    if expected_part_offset >= 0 and actual_part_offset != int(expected_part_offset):
+        raise RuntimeError(
+            f"Trava de segurança (UAC): offset da Partição {partition_number} mudou "
+            f"(esperado {expected_part_offset}, encontrado {actual_part_offset}). Operação cancelada."
+        )
+    if expected_part_size > 0 and actual_part_size != int(expected_part_size):
+        raise RuntimeError(
+            f"Trava de segurança (UAC): tamanho da Partição {partition_number} mudou "
+            f"(esperado {expected_part_size} B, encontrado {actual_part_size} B). Operação cancelada."
+        )
 
     effective_fs = str(part.get("effective_fs") or "")
     status = str(part.get("status") or "")
@@ -675,8 +855,15 @@ def _unlock_partition_direct(disk_number: int, partition_number: int) -> dict[st
     }
 
 
-def _clean_disk_direct(disk_number: int, expected_model: str, expected_size_bytes: int) -> dict[str, Any]:
-    """Elevated worker: re-verify all safety gates under UAC and execute `diskpart clean` (NOT `clean all`)."""
+def _clean_disk_direct(
+    disk_number: int,
+    expected_model: str,
+    expected_size_bytes: int,
+    expected_disk_fingerprint: str = "",
+    confirm_risky_disk: bool = False,
+    confirmation_phrase: str = "",
+) -> dict[str, Any]:
+    """Elevated worker: re-verify all safety gates & disk risk under UAC and run `diskpart clean`."""
     disks = list_external_disks_detailed()
     target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
     if not target:
@@ -688,6 +875,7 @@ def _clean_disk_direct(disk_number: int, expected_model: str, expected_size_byte
 
     actual_model = str(target.get("friendly_name") or "").strip()
     actual_size = int(target.get("size_bytes") or 0)
+    actual_fp = str(target.get("disk_fingerprint") or "") or compute_disk_fingerprint(target)
     if expected_model.strip() and actual_model != expected_model.strip():
         raise RuntimeError(
             f"Trava de segurança (UAC): modelo do Disco {disk_number} mudou "
@@ -698,6 +886,21 @@ def _clean_disk_direct(disk_number: int, expected_model: str, expected_size_byte
             f"Trava de segurança (UAC): capacidade do Disco {disk_number} mudou "
             f"(esperado {expected_size_bytes} B, encontrado {actual_size} B). Operação cancelada."
         )
+    if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+        raise RuntimeError(
+            f"Trava de segurança (UAC): a identidade/layout do Disco {disk_number} mudou "
+            "(possível troca de cartão no leitor). Reescaneie antes de limpar."
+        )
+
+    risk = evaluate_disk_destructive_risk(target)
+    if risk["requires_extra_confirmation"]:
+        expected_phrase = f"LIMPAR {int(disk_number)}"
+        if not confirm_risky_disk or confirmation_phrase.strip().upper() != expected_phrase:
+            joined = " ".join(risk["risk_reasons"])
+            raise RuntimeError(
+                f"Trava de segurança (UAC): Disco {disk_number} exige confirmação reforçada "
+                f"('{expected_phrase}'). Motivos: {joined}"
+            )
 
     clean_script = build_diskpart_clean_script(disk_number)
     rc, out, err = _run_diskpart_script(clean_script)
@@ -783,17 +986,57 @@ class SdPartitionDoctorService:
             raise ValueError(f"Disco externo {disk_number} não encontrado ou bloqueado pela trava de segurança.")
         return _run_elevated_action(["--mode", "inspect", "--disk", str(int(disk_number))], timeout_sec=30.0)
 
-    def unlock_partition(self, disk_number: int, partition_number: int) -> dict[str, Any]:
+    def unlock_partition(
+        self,
+        disk_number: int,
+        partition_number: int,
+        expected_model: str = "",
+        expected_size_bytes: int = 0,
+        expected_disk_fingerprint: str = "",
+        expected_part_offset: int = -1,
+        expected_part_size: int = -1,
+    ) -> dict[str, Any]:
         disks = list_external_disks_detailed()
         target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
         if not target:
             raise ValueError(f"Disco externo {disk_number} não encontrado ou bloqueado pela trava de segurança.")
-        return _run_elevated_action(
-            ["--mode", "unlock", "--disk", str(int(disk_number)), "--partition", str(int(partition_number))],
-            timeout_sec=45.0,
+        ok, reason = validate_safe_external_disk(target)
+        if not ok:
+            raise ValueError(f"Trava de segurança: {reason}")
+        part = next(
+            (p for p in (target.get("partitions") or []) if int(p["number"]) == int(partition_number)),
+            None,
         )
+        if not part:
+            raise ValueError(f"Partição {partition_number} não encontrada no Disco {disk_number}.")
 
-    def clean_disk(self, disk_number: int, expected_model: str, expected_size_bytes: int) -> dict[str, Any]:
+        eff_model = expected_model.strip() or str(target.get("friendly_name") or "").strip()
+        eff_size = int(expected_size_bytes) if int(expected_size_bytes or 0) > 0 else int(target.get("size_bytes") or 0)
+        eff_fp = expected_disk_fingerprint.strip() or str(target.get("disk_fingerprint") or "")
+        eff_off = int(expected_part_offset) if int(expected_part_offset) >= 0 else int(part.get("offset") or 0)
+        eff_psz = int(expected_part_size) if int(expected_part_size) > 0 else int(part.get("size") or 0)
+
+        cli = [
+            "--mode", "unlock",
+            "--disk", str(int(disk_number)),
+            "--partition", str(int(partition_number)),
+            "--expected-model", eff_model,
+            "--expected-size", str(eff_size),
+            "--expected-fingerprint", eff_fp,
+            "--expected-part-offset", str(eff_off),
+            "--expected-part-size", str(eff_psz),
+        ]
+        return _run_elevated_action(cli, timeout_sec=45.0)
+
+    def clean_disk(
+        self,
+        disk_number: int,
+        expected_model: str,
+        expected_size_bytes: int,
+        expected_disk_fingerprint: str = "",
+        confirm_risky_disk: bool = False,
+        confirmation_phrase: str = "",
+    ) -> dict[str, Any]:
         disks = list_external_disks_detailed()
         target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
         if not target:
@@ -803,15 +1046,31 @@ class SdPartitionDoctorService:
             raise ValueError(f"Trava de segurança: {reason}")
         if not expected_model.strip() or int(expected_size_bytes) <= 0:
             raise ValueError("Confirmação explícita do modelo e tamanho exato do disco é obrigatória.")
-        return _run_elevated_action(
-            [
-                "--mode", "clean",
-                "--disk", str(int(disk_number)),
-                "--expected-model", expected_model.strip(),
-                "--expected-size", str(int(expected_size_bytes)),
-            ],
-            timeout_sec=45.0,
-        )
+        actual_fp = str(target.get("disk_fingerprint") or "") or compute_disk_fingerprint(target)
+        if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+            raise ValueError(
+                f"A identidade/layout do Disco {disk_number} mudou desde a última leitura. Reescaneie antes de limpar."
+            )
+        risk = evaluate_disk_destructive_risk(target)
+        if risk["requires_extra_confirmation"]:
+            expected_phrase = f"LIMPAR {int(disk_number)}"
+            if not confirm_risky_disk or confirmation_phrase.strip().upper() != expected_phrase:
+                joined = " ".join(risk["risk_reasons"])
+                raise ValueError(
+                    f"Disco {disk_number} exige confirmação reforçada ('{expected_phrase}'). {joined}"
+                )
+        cli = [
+            "--mode", "clean",
+            "--disk", str(int(disk_number)),
+            "--expected-model", expected_model.strip(),
+            "--expected-size", str(int(expected_size_bytes)),
+            "--expected-fingerprint", expected_disk_fingerprint.strip() or actual_fp,
+        ]
+        if confirm_risky_disk:
+            cli.append("--confirm-risky")
+        if confirmation_phrase.strip():
+            cli.extend(["--confirmation-phrase", confirmation_phrase.strip()])
+        return _run_elevated_action(cli, timeout_sec=45.0)
 
 
 def _dispatch_cli(argv: Optional[list[str]] = None) -> None:
@@ -821,6 +1080,11 @@ def _dispatch_cli(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("--partition", type=int, default=0)
     parser.add_argument("--expected-model", default="")
     parser.add_argument("--expected-size", type=int, default=0)
+    parser.add_argument("--expected-fingerprint", default="")
+    parser.add_argument("--expected-part-offset", type=int, default=-1)
+    parser.add_argument("--expected-part-size", type=int, default=-1)
+    parser.add_argument("--confirm-risky", action="store_true")
+    parser.add_argument("--confirmation-phrase", default="")
     parser.add_argument("--out", required=True)
     parser.add_argument("--err", default="")
     args = parser.parse_args(argv)
@@ -829,9 +1093,24 @@ def _dispatch_cli(argv: Optional[list[str]] = None) -> None:
         if args.mode == "inspect":
             result = _inspect_disk_signatures_direct(args.disk)
         elif args.mode == "unlock":
-            result = _unlock_partition_direct(args.disk, args.partition)
+            result = _unlock_partition_direct(
+                args.disk,
+                args.partition,
+                expected_model=args.expected_model,
+                expected_size_bytes=args.expected_size,
+                expected_disk_fingerprint=args.expected_fingerprint,
+                expected_part_offset=args.expected_part_offset,
+                expected_part_size=args.expected_part_size,
+            )
         elif args.mode == "clean":
-            result = _clean_disk_direct(args.disk, args.expected_model, args.expected_size)
+            result = _clean_disk_direct(
+                args.disk,
+                args.expected_model,
+                args.expected_size,
+                expected_disk_fingerprint=args.expected_fingerprint,
+                confirm_risky_disk=args.confirm_risky,
+                confirmation_phrase=args.confirmation_phrase,
+            )
         else:
             raise ValueError(f"Modo desconhecido: {args.mode}")
         Path(args.out).write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -11,7 +11,10 @@ const state = {
   drives: [],
   bootRoot: "",
   bootLabel: "",
+  bootMediaToken: "",
+  bootDigest: "",
   romRoot: "",
+  romMediaToken: "",
   profileId: "",
   lastDriveSignature: null,
   connecting: false,
@@ -601,6 +604,7 @@ async function applyPendingChanges() {
         body: JSON.stringify({
           rom_root: state.romRoot,
           profile_id: state.profileId || null,
+          expected_rom_media_token: state.romMediaToken || "",
           changes: jsonChanges.map((c) => ({
             id: c.id,
             action: c.action,
@@ -691,7 +695,10 @@ async function resetDisconnectedState(reasonTitle = "Cartão SD desconectado") {
   const hadPending = state.pendingChanges.length;
   state.bootRoot = "";
   state.bootLabel = "";
+  state.bootMediaToken = "";
+  state.bootDigest = "";
   state.romRoot = "";
+  state.romMediaToken = "";
   state.profileId = "";
   state.drives = [];
   state.diagnostic = null;
@@ -798,6 +805,7 @@ async function runConnectionSequence(isStartup = false) {
 
     // Step 2: Analyze Boot / DTB
     if (bootDrive) {
+      state.bootMediaToken = bootDrive.media_token || "";
       await selectBootRoot(bootDrive.mountpoint, bootDrive.label, false);
       const hwLabel = state.diagnostic?.hardware_family === "clone_k36"
         ? "Clone K36"
@@ -811,6 +819,7 @@ async function runConnectionSequence(isStartup = false) {
 
     // Step 3: Index ROM Library
     if (romDrive) {
+      state.romMediaToken = romDrive.media_token || "";
       if (state.inWelcome) setWelcomeStep("wstep-library", "active", "Indexando jogos...");
       await selectRomRoot(romDrive.mountpoint, romDrive.detected_profile_id || "", false);
       const total = state.systemsData ? `${state.systemsData.total_games.toLocaleString("pt-BR")} jogos` : "Pronto";
@@ -852,13 +861,33 @@ function startDriveWatcher() {
       });
       const status = await api(`/api/drives/watch?${qs.toString()}`);
 
-      // Case 1: Active SD card was unplugged!
+      // Case 1: Active SD card was unplugged OR silently swapped on the same drive letter!
       const hadBoot = Boolean(state.bootRoot);
       const hadRom = Boolean(state.romRoot);
-      if ((hadBoot && !status.boot_alive) || (hadRom && !status.rom_alive)) {
+      const bootTokenSwapped =
+        hadBoot && state.bootMediaToken && status.boot_media_token && status.boot_media_token !== state.bootMediaToken;
+      const romTokenSwapped =
+        hadRom && state.romMediaToken && status.rom_media_token && status.rom_media_token !== state.romMediaToken;
+      if (
+        (hadBoot && !status.boot_alive) ||
+        (hadRom && !status.rom_alive) ||
+        bootTokenSwapped ||
+        romTokenSwapped
+      ) {
         state.lastDriveSignature = status.signature;
-        await resetDisconnectedState("Cartão SD desconectado");
+        const swapDetected = bootTokenSwapped || romTokenSwapped;
+        await resetDisconnectedState(swapDetected ? "Cartão SD trocado — reescaneando" : "Cartão SD desconectado");
+        if (swapDetected) {
+          await runConnectionSequence(false);
+        }
         return;
+      }
+
+      if (hadBoot && status.boot_media_token && !state.bootMediaToken) {
+        state.bootMediaToken = status.boot_media_token;
+      }
+      if (hadRom && status.rom_media_token && !state.romMediaToken) {
+        state.romMediaToken = status.rom_media_token;
       }
 
       // Case 2: New removable drive appeared while waiting or offline
@@ -1599,6 +1628,8 @@ async function inspectSdDoctorDisk(diskNumber, btn) {
 }
 
 async function unlockSdDoctorPartition(diskNumber, partNumber, btn) {
+  const disk = _sdDoctorDisks.find((d) => d.disk_number === diskNumber);
+  const part = (disk?.partitions || []).find((p) => Number(p.number) === Number(partNumber));
   const ok = window.confirm(
     `Destravar a Partição ${partNumber} do Disco ${diskNumber} no Windows?\n\n` +
       `Esta operação corrige apenas o tipo/atributos da partição (MBR/GPT) e atribui uma letra de unidade — SEM formatar e SEM apagar dados.\n\n` +
@@ -1611,7 +1642,15 @@ async function unlockSdDoctorPartition(diskNumber, partNumber, btn) {
   try {
     const res = await api("/api/sd-doctor/unlock-partition", {
       method: "POST",
-      body: JSON.stringify({ disk_number: diskNumber, partition_number: partNumber }),
+      body: JSON.stringify({
+        disk_number: diskNumber,
+        partition_number: partNumber,
+        expected_model: disk?.friendly_name || "",
+        expected_size_bytes: disk?.size_bytes || 0,
+        expected_disk_fingerprint: disk?.disk_fingerprint || "",
+        expected_part_offset: part ? Number(part.offset ?? -1) : -1,
+        expected_part_size: part ? Number(part.size ?? -1) : -1,
+      }),
     });
     if (res.disk) {
       _sdDoctorDisks = _sdDoctorDisks.map((d) => (d.disk_number === diskNumber ? res.disk : d));
@@ -1631,8 +1670,10 @@ async function cleanSdDoctorDisk(diskNumber) {
   const disk = _sdDoctorDisks.find((d) => d.disk_number === diskNumber);
   if (!disk) return;
   const letters = (disk.drive_letters || []).join(", ") || "nenhuma letra";
-  const largeWarn = disk.is_large_external_disk
-    ? "\n⚠️ ATENÇÃO EXTRA: ESTE DISCO TEM MAIS DE 256 GiB! Confirme que NÃO é um HD ou SSD externo USB com arquivos pessoais!\n"
+  const needsExtra = Boolean(disk.requires_extra_confirmation || disk.is_large_external_disk);
+  const reasons = Array.isArray(disk.risk_reasons) ? disk.risk_reasons : [];
+  const riskWarn = needsExtra
+    ? `\n⚠️ ATENÇÃO EXTRA (ALTO RISCO):\n${reasons.length ? reasons.map((r) => `• ${r}`).join("\n") : "• Disco acima de 256 GiB ou possível HD/SSD/pendrive pessoal."}\n`
     : "";
 
   const confirmed = window.confirm(
@@ -1640,19 +1681,21 @@ async function cleanSdDoctorDisk(diskNumber) {
       `• Disco físico: Disco ${disk.disk_number}\n` +
       `• Modelo: ${disk.friendly_name}\n` +
       `• Capacidade: ${formatBytes(disk.size_bytes)} (${disk.size_bytes} bytes)\n` +
-      `• Barramento: ${disk.bus_type}\n` +
+      `• Barramento: ${disk.bus_type} (${disk.media_type || "Unspecified"})\n` +
       `• Letras atuais: ${letters}\n` +
-      `${largeWarn}\n` +
+      `${riskWarn}\n` +
       `Isso apagará a tabela de partições (MBR + GPT primário e de backup) para preparar o cartão SD antes de gravar no Rufus ou Raspberry Pi Imager. Todos os dados deste disco serão perdidos!\n\n` +
       `Deseja continuar?`
   );
   if (!confirmed) return;
 
-  if (disk.is_large_external_disk) {
+  let confirmPhrase = "";
+  if (needsExtra) {
     const typed = window.prompt(
-      `Confirmação reforçada (> 256 GiB): digite LIMPAR ${disk.disk_number} para confirmar a limpeza do disco '${disk.friendly_name}':`
+      `Confirmação reforçada obrigatória: digite LIMPAR ${disk.disk_number} para confirmar a limpeza do disco '${disk.friendly_name}':`
     );
-    if ((typed || "").trim().toUpperCase() !== `LIMPAR ${disk.disk_number}`) {
+    confirmPhrase = (typed || "").trim();
+    if (confirmPhrase.toUpperCase() !== `LIMPAR ${disk.disk_number}`) {
       showToast("Limpeza cancelada na confirmação reforçada.");
       return;
     }
@@ -1665,6 +1708,9 @@ async function cleanSdDoctorDisk(diskNumber) {
         disk_number: disk.disk_number,
         expected_model: disk.friendly_name || "",
         expected_size_bytes: disk.size_bytes,
+        expected_disk_fingerprint: disk.disk_fingerprint || "",
+        confirm_risky_disk: needsExtra,
+        confirmation_phrase: confirmPhrase,
       }),
     });
     showToast(res.message || `Disco ${diskNumber} limpo com sucesso!`);
@@ -1911,6 +1957,7 @@ async function injectAssistedDtb(allowMismatch = false) {
         dtb_backup_dir: dtbDir,
         boot_root: state.bootRoot,
         allow_mismatch: allowMismatch,
+        expected_boot_media_token: state.bootMediaToken || "",
       }),
     });
     if (res.needs_confirmation && !res.injected) {
@@ -1976,6 +2023,9 @@ async function startSystemSnapshotFromBackup(stayInWizard = false) {
       body: JSON.stringify({
         disk_number: target.disk_number,
         destination_dir: destDir || null,
+        expected_model: target.friendly_name || "",
+        expected_size_bytes: target.size_bytes || 0,
+        expected_disk_fingerprint: target.disk_fingerprint || "",
       }),
     });
     showToast("Confirme o UAC para iniciar a cópia do sistema.");
@@ -4618,8 +4668,9 @@ async function _startWizardGamesBackup() {
         console_ids,
         include_images: true,
         include_videos: false,
-        hardware_class: state.diagnostic?.hardware_class || "unknown",
-        os_version: state.linuxReport?.os_version || "",
+        hardware_class: state.diagnostic?.hardware_family || "unknown",
+        hardware_family: state.diagnostic?.hardware_family || "unknown",
+        os_version: state.linuxReport?.os_version || state.diagnostic?.installed_os || "",
       }),
     });
     const ws = state.wizard || loadWizardState();
@@ -4695,8 +4746,12 @@ async function runWizardStep4() {
         profile_id: state.profileId || null,
         modules: safeMods,
         console_ids: consoles,
-        target_hardware_class: state.diagnostic?.hardware_class || "unknown",
+        target_hardware_class: state.diagnostic?.hardware_family || "unknown",
+        target_hardware_family: state.diagnostic?.hardware_family || "unknown",
+        target_os_version: state.linuxReport?.os_version || state.diagnostic?.installed_os || "",
         allow_hardware_mismatch: false,
+        expected_rom_media_token: state.romMediaToken || "",
+        expected_boot_media_token: state.bootMediaToken || "",
       }),
     });
     const ws = state.wizard || loadWizardState();
@@ -4797,7 +4852,8 @@ async function startModularBackup() {
         console_ids,
         include_images: !!document.getElementById("backup-inc-images")?.checked,
         include_videos: !!document.getElementById("backup-inc-videos")?.checked,
-        hardware_class: state.diagnostic?.hardware_class || "unknown",
+        hardware_class: state.diagnostic?.hardware_family || "unknown",
+        hardware_family: state.diagnostic?.hardware_family || "unknown",
         os_version: state.linuxReport?.os_version || state.diagnostic?.installed_os || "",
       }),
     });
@@ -4833,14 +4889,11 @@ async function inspectRestoreSource(path) {
     ].join("");
     metaRow.classList.remove("hidden");
 
-    const curHw = state.diagnostic?.hardware_class || "unknown";
-    const mismatch =
-      info.hardware_class &&
-      info.hardware_class !== "unknown" &&
-      curHw !== "unknown" &&
-      info.hardware_class !== curHw;
+    const srcHw = info.hardware_family || info.hardware_class || "unknown";
+    const curHw = state.diagnostic?.hardware_family || "unknown";
+    const mismatch = srcHw !== curHw || srcHw === "unknown" || curHw === "unknown";
     if (mismatch) {
-      hwWarn.innerHTML = `<strong>Atenção de hardware:</strong><span>Este backup é de <code>${escapeHtml(info.hardware_class)}</code>, mas o cartão conectado é <code>${escapeHtml(curHw)}</code>. Mantenha Boot/DTB desmarcados para restaurar apenas jogos, BIOS, saves e ports com segurança.</span>`;
+      hwWarn.innerHTML = `<strong>Atenção de segurança (Boot/DTB):</strong><span>Origem: <code>${escapeHtml(srcHw)}</code> (${escapeHtml(info.source_os_family || "SO desconhecido")}) · Destino: <code>${escapeHtml(curHw)}</code>. Boot/DTB ficam desmarcados por padrão para restaurar apenas jogos, BIOS, saves e ports com segurança.</span>`;
       hwWarn.classList.remove("hidden");
     } else {
       hwWarn.classList.add("hidden");
@@ -4851,7 +4904,7 @@ async function inspectRestoreSource(path) {
           .map(
             (m) => `
             <label class="backup-mod-card">
-              <input type="checkbox" data-rst-mod="${escapeHtml(m.id)}" ${!(mismatch && (m.id === "dtb" || m.id === "boot")) ? "checked" : ""} />
+              <input type="checkbox" data-rst-mod="${escapeHtml(m.id)}" ${m.id !== "dtb" && m.id !== "boot" ? "checked" : ""} />
               <div class="backup-mod-info">
                 <span class="backup-mod-title">${escapeHtml(m.name)}</span>
                 <span class="small muted num">${formatBytes(m.size_bytes)} · ${m.file_count.toLocaleString("pt-BR")} arq.</span>
@@ -4912,8 +4965,12 @@ async function startModularRestore() {
         profile_id: state.profileId || null,
         modules,
         console_ids,
-        target_hardware_class: state.diagnostic?.hardware_class || "unknown",
+        target_hardware_class: state.diagnostic?.hardware_family || "unknown",
+        target_hardware_family: state.diagnostic?.hardware_family || "unknown",
+        target_os_version: state.linuxReport?.os_version || state.diagnostic?.installed_os || "",
         allow_hardware_mismatch: false,
+        expected_rom_media_token: state.romMediaToken || "",
+        expected_boot_media_token: state.bootMediaToken || "",
       }),
     });
     showToast("Restauração iniciada!");

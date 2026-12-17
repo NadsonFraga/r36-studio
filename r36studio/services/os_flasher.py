@@ -38,9 +38,12 @@ if __name__ == "__main__":
         sys.path.insert(0, _proj_root)
 
 from r36studio.paths import get_backups_dir
+from r36studio.services.sd_partition_doctor import compute_disk_fingerprint
 
 CHUNK_SIZE = 1 * 1024 * 1024  # 1 MiB sector-aligned chunks
 SECTOR_SIZE = 512
+MAX_SAFE_SNAPSHOT_BYTES = 16 * (1024 ** 3)  # Hard ceiling (16 GiB) for OS-only snapshots
+SNAPSHOT_DISK_MARGIN_BYTES = 256 * (1024 ** 2)  # Mandatory 256 MiB free-space safety margin
 
 GENERIC_READ = 0x80000000
 FILE_SHARE_READ = 0x00000001
@@ -455,6 +458,11 @@ foreach ($d in $disks) {
         device_path = "\\.\PhysicalDrive$($d.Number)"
         friendly_name = [string]$d.FriendlyName
         bus_type = [string]$d.BusType
+        unique_id = if ($d.UniqueId) { [string]$d.UniqueId } else { '' }
+        serial_number = if ($d.SerialNumber) { ([string]$d.SerialNumber).Trim() } else { '' }
+        partition_style = [string]$d.PartitionStyle
+        disk_signature = if ($null -ne $d.Signature) { [string]$d.Signature } else { '' }
+        disk_guid = if ($d.Guid) { [string]$d.Guid } else { '' }
         size_bytes = [int64]$d.Size
         is_system = [bool]$d.IsSystem
         is_boot = [bool]$d.IsBoot
@@ -477,9 +485,62 @@ $out | ConvertTo-Json -Depth 4 -Compress
             return []
         parsed = json.loads(raw)
         items = parsed if isinstance(parsed, list) else [parsed]
-        return [d for d in items if is_disk_safe_removable(d)]
+        safe: list[dict[str, Any]] = []
+        for d in items:
+            if not is_disk_safe_removable(d):
+                continue
+            parts = d.get("partitions") or []
+            if isinstance(parts, dict):
+                parts = [parts]
+            d["partitions"] = parts
+            d["disk_fingerprint"] = compute_disk_fingerprint(d)
+            safe.append(d)
+        return safe
     except Exception:
         return []
+
+
+def validate_snapshot_eligibility(
+    disk_info: dict[str, Any],
+    destination_dir: Optional[Path] = None,
+    max_safe_bytes: int = MAX_SAFE_SNAPSHOT_BYTES,
+) -> int:
+    """Validate that a disk layout and destination space allow a safe OS-only snapshot.
+
+    Blocks 2-partition layouts (ROCKNIX / AmberELEC / Pan4ELEC where partition 2 IS the entire
+    STORAGE partition and a truncated GPT snapshot is not proven bootable) and limits > 16 GiB.
+    Returns the validated byte_limit.
+    """
+    if not is_disk_safe_removable(disk_info):
+        raise ValueError("Trava de segurança: disco não é uma unidade externa USB/SD/MMC elegível.")
+
+    partitions = disk_info.get("partitions") or []
+    if isinstance(partitions, dict):
+        partitions = [partitions]
+    if len(partitions) < 3:
+        raise ValueError(
+            "Snapshot do SO bloqueado para cartões com 2 ou menos partições (ex.: ROCKNIX, AmberELEC, Pan4ELEC). "
+            "Nesses sistemas a Partição 2 contém todo o STORAGE/ROMs e uma imagem truncada pode não dar boot. "
+            "Use o Backup Modular (jogos/saves/BIOS) + ISO oficial da comunidade."
+        )
+
+    byte_limit = compute_snapshot_byte_limit(partitions)
+    if byte_limit <= 0 or byte_limit > int(max_safe_bytes):
+        raise ValueError(
+            f"Snapshot do SO bloqueado: tamanho estimado ({byte_limit / 1024**3:.2f} GiB) "
+            f"excede o limite seguro de {max_safe_bytes / 1024**3:.0f} GiB."
+        )
+
+    if destination_dir is not None:
+        usage = shutil.disk_usage(destination_dir)
+        required = byte_limit + SNAPSHOT_DISK_MARGIN_BYTES
+        if usage.free < required:
+            raise OSError(
+                f"Espaço livre insuficiente no destino para a cópia do SO: "
+                f"necessários até {required / 1024**3:.2f} GB, disponíveis {usage.free / 1024**3:.2f} GB."
+            )
+
+    return byte_limit
 
 
 def compute_snapshot_byte_limit(partitions: list[dict[str, Any]], max_fallback_bytes: int = 10 * 1024**3) -> int:
@@ -623,9 +684,13 @@ def _elevated_snapshot_main(
     disk_number: int,
     output_gz_path: Path,
     status_path: Path,
+    expected_model: str = "",
+    expected_size_bytes: int = 0,
+    expected_disk_fingerprint: str = "",
 ) -> None:
-    """Elevated read-only worker: reads OS partitions (MBR + BOOT + Linux ext4) and compresses to .img.gz."""
+    """Elevated read-only worker: re-verifies disk identity, checks eligibility/space, writes atomically."""
     t0 = time.time()
+    tmp_gz_path = output_gz_path.with_suffix(output_gz_path.suffix + ".part")
     try:
         _write_status_file(status_path, {
             "status": "running",
@@ -644,14 +709,33 @@ def _elevated_snapshot_main(
                 f"Trava de segurança: disco físico {disk_number} não é um cartão SD/USB removível válido."
             )
 
-        byte_limit = compute_snapshot_byte_limit(target.get("partitions") or [])
-        phys_path = f"\\\\.\\PhysicalDrive{disk_number}"
+        actual_model = str(target.get("friendly_name") or "").strip()
+        actual_size = int(target.get("size_bytes") or 0)
+        actual_fp = str(target.get("disk_fingerprint") or "") or compute_disk_fingerprint(target)
+        if expected_model.strip() and actual_model != expected_model.strip():
+            raise RuntimeError(
+                f"Trava de segurança (UAC): modelo do Disco {disk_number} mudou "
+                f"(esperado '{expected_model}', encontrado '{actual_model}'). Snapshot cancelado."
+            )
+        if expected_size_bytes > 0 and actual_size != int(expected_size_bytes):
+            raise RuntimeError(
+                f"Trava de segurança (UAC): capacidade do Disco {disk_number} mudou "
+                f"(esperado {expected_size_bytes} B, encontrado {actual_size} B). Snapshot cancelado."
+            )
+        if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+            raise RuntimeError(
+                f"Trava de segurança (UAC): identidade/layout do Disco {disk_number} mudou "
+                "(possível troca de cartão). Snapshot cancelado."
+            )
+
         output_gz_path.parent.mkdir(parents=True, exist_ok=True)
+        byte_limit = validate_snapshot_eligibility(target, destination_dir=output_gz_path.parent)
+        phys_path = f"\\\\.\\PhysicalDrive{disk_number}"
 
         read_bytes = 0
         last_report = 0.0
         with Win32ReadOnlyDiskStream(phys_path) as raw_disk:
-            with gzip.open(output_gz_path, "wb", compresslevel=1) as gz_out:
+            with gzip.open(tmp_gz_path, "wb", compresslevel=1) as gz_out:
                 while read_bytes < byte_limit:
                     to_read = min(CHUNK_SIZE, byte_limit - read_bytes)
                     to_read = ((to_read + SECTOR_SIZE - 1) // SECTOR_SIZE) * SECTOR_SIZE
@@ -677,6 +761,8 @@ def _elevated_snapshot_main(
                             "eta_seconds": eta,
                         })
 
+        os.replace(tmp_gz_path, output_gz_path)
+
         meta_path = output_gz_path.with_suffix(".snapshot.json")
         meta_path.write_text(
             json.dumps(
@@ -684,6 +770,7 @@ def _elevated_snapshot_main(
                     "type": "r36studio_system_snapshot",
                     "created_at": datetime.now().isoformat(timespec="seconds"),
                     "disk_name": target.get("friendly_name", ""),
+                    "disk_fingerprint": actual_fp,
                     "raw_bytes": read_bytes,
                     "compressed_bytes": output_gz_path.stat().st_size,
                     "image_file": output_gz_path.name,
@@ -706,6 +793,11 @@ def _elevated_snapshot_main(
             "eta_seconds": 0,
         }, critical=True)
     except Exception as exc:
+        try:
+            if tmp_gz_path.exists():
+                tmp_gz_path.unlink()
+        except OSError:
+            pass
         _write_status_file(status_path, {
             "status": "failed",
             "stage": "Falha ao salvar cópia do Sistema",
@@ -1156,6 +1248,9 @@ class OsFlasherService:
         disk_number: int,
         destination_dir: Optional[str] = None,
         snapshot_name: str = "",
+        expected_model: str = "",
+        expected_size_bytes: int = 0,
+        expected_disk_fingerprint: str = "",
     ) -> dict[str, Any]:
         disks = list_removable_disks()
         target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
@@ -1164,8 +1259,26 @@ class OsFlasherService:
                 f"Unidade física {disk_number} não encontrada ou bloqueada pela trava de segurança."
             )
 
+        actual_model = str(target.get("friendly_name") or "").strip()
+        actual_size = int(target.get("size_bytes") or 0)
+        actual_fp = str(target.get("disk_fingerprint") or "") or compute_disk_fingerprint(target)
+        if expected_model.strip() and actual_model != expected_model.strip():
+            raise ValueError(
+                f"Modelo do Disco {disk_number} mudou (esperado '{expected_model}', encontrado '{actual_model}')."
+            )
+        if expected_size_bytes > 0 and actual_size != int(expected_size_bytes):
+            raise ValueError(
+                f"Tamanho do Disco {disk_number} mudou (esperado {expected_size_bytes} B, encontrado {actual_size} B)."
+            )
+        if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+            raise ValueError(
+                f"Identidade do Disco {disk_number} mudou desde a última leitura. Reescaneie antes de iniciar."
+            )
+
         out_dir = Path(destination_dir or str(get_backups_dir())).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
+        byte_limit = validate_snapshot_eligibility(target, destination_dir=out_dir)
+
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         clean = "".join(c for c in (snapshot_name or f"R36S_Sistema_{stamp}") if c not in '<>:"/\\|?*').strip()
         if not clean.lower().endswith(".img.gz"):
@@ -1182,7 +1295,7 @@ class OsFlasherService:
             "stage": "Aguardando confirmação de Administrador (UAC)...",
             "percent": 0,
             "bytes_done": 0,
-            "total_bytes": compute_snapshot_byte_limit(target.get("partitions") or []),
+            "total_bytes": byte_limit,
             "speed_bps": 0,
             "eta_seconds": None,
             "output_path": str(out_path),
@@ -1198,6 +1311,9 @@ class OsFlasherService:
             "--disk", str(int(disk_number)),
             "--output", str(out_path),
             "--status", str(status_path),
+            "--expected-model", expected_model.strip() or actual_model,
+            "--expected-size", str(expected_size_bytes or actual_size),
+            "--expected-fingerprint", expected_disk_fingerprint.strip() or actual_fp,
         ]
         self._launch_elevated_helper(job_id, cli_args, status_path)
         return dict(job)
@@ -1209,12 +1325,18 @@ def main() -> None:
     parser.add_argument("--disk", type=int, required=True)
     parser.add_argument("--status", required=True)
     parser.add_argument("--output", default="")
+    parser.add_argument("--expected-model", default="")
+    parser.add_argument("--expected-size", type=int, default=0)
+    parser.add_argument("--expected-fingerprint", default="")
     args = parser.parse_args()
 
     _elevated_snapshot_main(
         disk_number=args.disk,
         output_gz_path=Path(args.output),
         status_path=Path(args.status),
+        expected_model=args.expected_model,
+        expected_size_bytes=args.expected_size,
+        expected_disk_fingerprint=args.expected_fingerprint,
     )
 
 

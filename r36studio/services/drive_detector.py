@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
+import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -20,25 +23,118 @@ BOOT_LABEL_HINTS = {"BOOT", "EMUELEC", "ROCKNIX", "AMBERELEC", "JELOS"}
 ROM_LABEL_HINTS = {"EASYROMS", "EE_ROMS", "EEROMS", "GAMES", "STORAGE", "ROMS"}
 
 
-def _get_windows_volume_label(mountpoint: str) -> str:
+def _get_windows_volume_info(mountpoint: str) -> tuple[str, str, str]:
+    """Return (volume_label, volume_serial_hex, fs_name) via Win32 GetVolumeInformationW."""
     if sys.platform != "win32":
-        return ""
+        return "", "", ""
     try:
+        root = mountpoint
+        if len(root) == 2 and root[1] == ":":
+            root = f"{root}\\"
         vol_buf = ctypes.create_unicode_buffer(1024)
         fs_buf = ctypes.create_unicode_buffer(1024)
+        serial_num = ctypes.wintypes.DWORD(0)
         res = ctypes.windll.kernel32.GetVolumeInformationW(
-            ctypes.c_wchar_p(mountpoint),
+            ctypes.c_wchar_p(root),
             vol_buf,
             ctypes.sizeof(vol_buf),
-            None,
+            ctypes.byref(serial_num),
             None,
             None,
             fs_buf,
             ctypes.sizeof(fs_buf),
         )
-        return vol_buf.value.strip() if res else ""
+        if not res:
+            return "", "", ""
+        serial_hex = f"{int(serial_num.value) & 0xFFFFFFFF:08X}"
+        return vol_buf.value.strip(), serial_hex, fs_buf.value.strip()
     except Exception:
+        return "", "", ""
+
+
+def _get_windows_volume_label(mountpoint: str) -> str:
+    label, _serial, _fs = _get_windows_volume_info(mountpoint)
+    return label
+
+
+def get_volume_identity(path_str: str) -> dict[str, Any]:
+    """Return lightweight media identity for a drive or path (serial + total_bytes + label).
+
+    Used by /api/drives/watch and write-endpoint guards (HTTP 409 Conflict) to detect
+    silent SD card swaps even when Windows assigns the same drive letter.
+    """
+    raw = (path_str or "").strip()
+    if not raw:
+        return {
+            "exists": False,
+            "mount": "",
+            "volume_serial": "",
+            "label": "",
+            "fstype": "",
+            "total_bytes": 0,
+            "media_token": "",
+        }
+    p = Path(raw)
+    if not p.exists():
+        return {
+            "exists": False,
+            "mount": "",
+            "volume_serial": "",
+            "label": "",
+            "fstype": "",
+            "total_bytes": 0,
+            "media_token": "",
+        }
+    drive = p.drive
+    mount = f"{drive.upper()}\\" if drive else str(p.anchor or p.resolve())
+    label, serial_hex, fstype = _get_windows_volume_info(mount)
+    total_bytes = 0
+    try:
+        total_bytes = int(shutil.disk_usage(mount if drive else p).total)
+    except OSError:
+        total_bytes = 0
+    norm_label = label.upper().replace(":", "_")
+    token = f"{serial_hex or 'NOSERIAL'}:{total_bytes}:{norm_label}"
+    return {
+        "exists": True,
+        "mount": mount,
+        "volume_serial": serial_hex,
+        "label": label,
+        "fstype": fstype,
+        "total_bytes": total_bytes,
+        "media_token": token,
+    }
+
+
+def compute_boot_dir_digest(boot_path: str) -> str:
+    """Fast non-recursive digest of key BOOT files (*.dtb, boot.ini, extlinux.conf) for swap detection."""
+    p = Path(boot_path)
+    if not p.is_dir():
         return ""
+    sig_parts: list[str] = []
+    try:
+        for entry in sorted(os.scandir(p), key=lambda e: e.name.lower()):
+            low = entry.name.lower()
+            if entry.is_file(follow_symlinks=False) and (
+                low.endswith(".dtb") or low in {"boot.ini", "config.ini", "kernel", "system"}
+            ):
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    sig_parts.append(f"{low}:{st.st_size}:{st.st_mtime_ns}")
+                except OSError:
+                    pass
+        ext_cfg = p / "extlinux" / "extlinux.conf"
+        if ext_cfg.is_file():
+            try:
+                st = ext_cfg.stat()
+                sig_parts.append(f"extlinux.conf:{st.st_size}:{st.st_mtime_ns}")
+            except OSError:
+                pass
+    except OSError:
+        return ""
+    if not sig_parts:
+        return ""
+    return hashlib.sha256("|".join(sig_parts).encode("utf-8")).hexdigest()[:12]
 
 
 def _is_windows_removable(mountpoint: str) -> bool:

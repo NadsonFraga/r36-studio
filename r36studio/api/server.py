@@ -18,8 +18,12 @@ from r36studio import __version__
 from r36studio.config import load_config, update_config
 from r36studio.paths import get_app_root, get_backups_dir, get_web_dir
 from r36studio.services.assisted_flasher import AssistedFlasherService
-from r36studio.services.backup_manager import BackupManagerService
-from r36studio.services.drive_detector import DriveDetector
+from r36studio.services.backup_manager import BackupManagerService, MediaMismatchError
+from r36studio.services.drive_detector import (
+    DriveDetector,
+    compute_boot_dir_digest,
+    get_volume_identity,
+)
 from r36studio.services.dtb_analyzer import DtbAnalyzer
 from r36studio.services.linux_partition_reader import (
     inspect_linux_partition_with_uac,
@@ -142,12 +146,16 @@ class OsFlasherInjectDtbRequest(BaseModel):
     dtb_backup_dir: str
     boot_root: str
     allow_mismatch: bool = False
+    expected_boot_media_token: str = ""
 
 
 class SystemSnapshotRequest(BaseModel):
     disk_number: int
     destination_dir: Optional[str] = None
     snapshot_name: str = ""
+    expected_model: str = ""
+    expected_size_bytes: int = 0
+    expected_disk_fingerprint: str = ""
 
 
 class SdDoctorInspectRequest(BaseModel):
@@ -157,12 +165,20 @@ class SdDoctorInspectRequest(BaseModel):
 class SdDoctorUnlockRequest(BaseModel):
     disk_number: int
     partition_number: int
+    expected_model: str = ""
+    expected_size_bytes: int = 0
+    expected_disk_fingerprint: str = ""
+    expected_part_offset: int = -1
+    expected_part_size: int = -1
 
 
 class SdDoctorCleanRequest(BaseModel):
     disk_number: int
     expected_model: str
     expected_size_bytes: int
+    expected_disk_fingerprint: str = ""
+    confirm_risky_disk: bool = False
+    confirmation_phrase: str = ""
 
 
 class CreateConsoleRequest(BaseModel):
@@ -176,6 +192,7 @@ class ApplyChangesRequest(BaseModel):
     rom_root: str
     profile_id: Optional[str] = None
     changes: list[PendingChangeItem]
+    expected_rom_media_token: str = ""
 
 
 class EjectDriveRequest(BaseModel):
@@ -205,6 +222,7 @@ class BackupStartRequest(BaseModel):
     include_images: bool = True
     include_videos: bool = False
     hardware_class: str = "unknown"
+    hardware_family: str = ""
     os_version: str = ""
 
 
@@ -220,7 +238,12 @@ class BackupRestoreRequest(BaseModel):
     modules: list[str] = []
     console_ids: list[str] = []
     target_hardware_class: str = "unknown"
+    target_hardware_family: str = ""
+    target_os_version: str = ""
+    target_os_family: str = ""
     allow_hardware_mismatch: bool = False
+    expected_rom_media_token: str = ""
+    expected_boot_media_token: str = ""
 
 
 def _pick_file_dialog(title: str = "Selecionar arquivo", kind: str = "any") -> str:
@@ -362,17 +385,25 @@ def create_app() -> FastAPI:
     @app.get("/api/drives")
     def scan_drives(include_fixed: bool = False) -> dict[str, Any]:
         drives = drive_detector.scan_drives(include_fixed=include_fixed)
-        return {"drives": [d.model_dump() for d in drives]}
+        enriched = []
+        for d in drives:
+            row = d.model_dump()
+            vid = get_volume_identity(d.mountpoint)
+            row["volume_serial"] = vid["volume_serial"]
+            row["media_token"] = vid["media_token"]
+            enriched.append(row)
+        return {"drives": enriched}
 
     @app.get("/api/drives/watch")
     def watch_drives(
         boot_root: str = Query(""),
         rom_root: str = Query(""),
     ) -> dict[str, Any]:
-        """Ultra-lightweight hot-plug status check (no deep folder scans)."""
+        """Ultra-lightweight hot-plug & media-identity check (includes VolumeSerial + total_bytes)."""
         import psutil
 
         removable_mounts: list[str] = []
+        sig_parts: list[str] = []
         for part in psutil.disk_partitions(all=False):
             m = part.mountpoint
             if not m:
@@ -381,13 +412,21 @@ def create_app() -> FastAPI:
                 if not m.upper().startswith("C:"):
                     removable_mounts.append(m)
 
-        boot_alive = bool(boot_root) and Path(boot_root).exists()
-        rom_alive = bool(rom_root) and Path(rom_root).exists()
+        for m in sorted(removable_mounts):
+            vid = get_volume_identity(m)
+            sig_parts.append(f"{m}#{vid['media_token']}")
+
+        boot_vid = get_volume_identity(boot_root) if boot_root else {"exists": False, "media_token": ""}
+        rom_vid = get_volume_identity(rom_root) if rom_root else {"exists": False, "media_token": ""}
+        boot_digest = compute_boot_dir_digest(boot_root) if boot_vid["exists"] else ""
         return {
-            "signature": "|".join(sorted(removable_mounts)),
+            "signature": "|".join(sig_parts),
             "mounts": sorted(removable_mounts),
-            "boot_alive": boot_alive,
-            "rom_alive": rom_alive,
+            "boot_alive": bool(boot_vid["exists"]),
+            "rom_alive": bool(rom_vid["exists"]),
+            "boot_media_token": boot_vid["media_token"],
+            "boot_digest": boot_digest,
+            "rom_media_token": rom_vid["media_token"],
         }
 
     @app.post("/api/drives/eject")
@@ -662,6 +701,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/library/apply-changes")
     def apply_library_changes(req: ApplyChangesRequest) -> dict[str, Any]:
+        if req.expected_rom_media_token.strip():
+            cur = get_volume_identity(req.rom_root)
+            if not cur["exists"] or cur["media_token"] != req.expected_rom_media_token.strip():
+                raise HTTPException(
+                    status_code=409,
+                    detail="O cartão SD foi desconectado ou trocado desde a última leitura. Reescaneie antes de aplicar alterações.",
+                )
         applied = 0
         failed = 0
         results: list[dict[str, Any]] = []
@@ -975,6 +1021,7 @@ def create_app() -> FastAPI:
                 include_images=req.include_images,
                 include_videos=req.include_videos,
                 hardware_class=req.hardware_class,
+                hardware_family=req.hardware_family,
                 os_version=req.os_version,
             )
         except (FileNotFoundError, ValueError, OSError) as exc:
@@ -998,8 +1045,15 @@ def create_app() -> FastAPI:
                 modules=req.modules,
                 console_ids=req.console_ids,
                 target_hardware_class=req.target_hardware_class,
+                target_hardware_family=req.target_hardware_family,
+                target_os_version=req.target_os_version,
+                target_os_family=req.target_os_family,
                 allow_hardware_mismatch=req.allow_hardware_mismatch,
+                expected_rom_media_token=req.expected_rom_media_token,
+                expected_boot_media_token=req.expected_boot_media_token,
             )
+        except MediaMismatchError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         except (FileNotFoundError, ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1113,6 +1167,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/os/flashers/inject-dtb")
     def inject_assisted_dtb(req: OsFlasherInjectDtbRequest) -> dict[str, Any]:
+        if req.expected_boot_media_token.strip():
+            cur = get_volume_identity(req.boot_root)
+            if not cur["exists"] or cur["media_token"] != req.expected_boot_media_token.strip():
+                raise HTTPException(
+                    status_code=409,
+                    detail="A partição BOOT foi desconectada ou trocada desde a última leitura. Reescaneie antes de injetar o DTB.",
+                )
         try:
             return assisted_flasher.inject_dtb_into_boot(
                 dtb_backup_dir=req.dtb_backup_dir,
@@ -1129,8 +1190,11 @@ def create_app() -> FastAPI:
                 disk_number=req.disk_number,
                 destination_dir=req.destination_dir,
                 snapshot_name=req.snapshot_name,
+                expected_model=req.expected_model,
+                expected_size_bytes=req.expected_size_bytes,
+                expected_disk_fingerprint=req.expected_disk_fingerprint,
             )
-        except (ValueError, RuntimeError) as exc:
+        except (ValueError, RuntimeError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/os/jobs")
@@ -1166,6 +1230,11 @@ def create_app() -> FastAPI:
             return sd_doctor.unlock_partition(
                 disk_number=req.disk_number,
                 partition_number=req.partition_number,
+                expected_model=req.expected_model,
+                expected_size_bytes=req.expected_size_bytes,
+                expected_disk_fingerprint=req.expected_disk_fingerprint,
+                expected_part_offset=req.expected_part_offset,
+                expected_part_size=req.expected_part_size,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
@@ -1179,6 +1248,9 @@ def create_app() -> FastAPI:
                 disk_number=req.disk_number,
                 expected_model=req.expected_model,
                 expected_size_bytes=req.expected_size_bytes,
+                expected_disk_fingerprint=req.expected_disk_fingerprint,
+                confirm_risky_disk=req.confirm_risky_disk,
+                confirmation_phrase=req.confirmation_phrase,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))

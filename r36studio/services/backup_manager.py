@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from r36studio.paths import get_backups_dir
+from r36studio.services.drive_detector import get_volume_identity
+from r36studio.services.dtb_analyzer import DtbAnalyzer
 from r36studio.services.profile_manager import ProfileManager
 from r36studio.services.rom_library import RomLibraryService
 
@@ -23,6 +25,76 @@ VIDEO_EXTS = {".mp4", ".avi", ".mkv", ".webm", ".mov"}
 DTB_BOOT_NAMES = {"boot.ini", "extlinux.conf", "config.ini", "uenv.txt"}
 
 MANIFEST_FILENAME = "r36studio_backup.json"
+UNTRUSTED_HW_STATES = {"", "unknown", "ambiguous"}
+
+
+class MediaMismatchError(RuntimeError):
+    """Raised when the mounted SD card changed between inspection and write/restore execution."""
+
+
+def detect_os_family(
+    os_version: str = "",
+    profile_id: str = "",
+    boot_root: Optional[str] = None,
+) -> str:
+    """Identify canonical OS family (darkos, arkos, rocknix, pan4elec, amberelec, emuelec, or unknown).
+
+    Never guesses ArkOS vs dArkOS solely from profile_id='arkos' or a generic boot.ini,
+    keeping fail-safe protection intact when the exact OS is unknown.
+    """
+    ver = (os_version or "").strip().lower()
+    if ver:
+        if "darkos" in ver:
+            return "darkos"
+        if "arkos" in ver:
+            return "arkos"
+        if "rocknix" in ver:
+            return "rocknix"
+        if "pan4elec" in ver or "p4elec" in ver:
+            return "pan4elec"
+        if "amberelec" in ver:
+            return "amberelec"
+        if "emuelec" in ver:
+            return "emuelec"
+
+    if boot_root:
+        bdir = Path(boot_root)
+        if bdir.is_dir():
+            for rel in ("extlinux/extlinux.conf", "boot.ini"):
+                cfg = bdir / rel
+                if cfg.is_file():
+                    try:
+                        txt = cfg.read_text(encoding="utf-8", errors="ignore").lower()
+                        if "darkos" in txt:
+                            return "darkos"
+                        if "rocknix" in txt:
+                            return "rocknix"
+                        if "pan4elec" in txt or "p4elec" in txt:
+                            return "pan4elec"
+                        if "amberelec" in txt:
+                            return "amberelec"
+                        if "emuelec" in txt:
+                            return "emuelec"
+                        if "arkos" in txt:
+                            return "arkos"
+                    except OSError:
+                        pass
+            if (bdir / "KERNEL").is_file() and (bdir / "SYSTEM").is_file():
+                if (bdir / "ee_version").exists() or any(bdir.glob("*emuelec*")):
+                    return "emuelec"
+                if any("rocknix" in p.name.lower() for p in bdir.iterdir() if p.is_file()):
+                    return "rocknix"
+                if any("amberelec" in p.name.lower() for p in bdir.iterdir() if p.is_file()):
+                    return "amberelec"
+
+    pid = (profile_id or "").strip().lower()
+    if pid == "rocknix":
+        return "rocknix"
+    if pid == "amberelec":
+        return "amberelec"
+    if pid in {"emuelec", "emuelec_clone"}:
+        return "emuelec"
+    return "unknown"
 
 
 def _scan_dir_stats(path: Path) -> tuple[int, int]:
@@ -299,8 +371,10 @@ class BackupManagerService:
         include_images: bool = True,
         include_videos: bool = False,
         hardware_class: str = "unknown",
+        hardware_family: str = "",
         os_version: str = "",
     ) -> dict[str, Any]:
+        eff_hw = (hardware_family or "").strip() or (hardware_class or "").strip() or "unknown"
         dest_parent = Path(destination_dir or str(get_backups_dir())).resolve()
         dest_parent.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -351,7 +425,7 @@ class BackupManagerService:
                 selected_consoles,
                 include_images,
                 include_videos,
-                hardware_class,
+                eff_hw,
                 os_version,
             ),
             daemon=True,
@@ -482,13 +556,16 @@ class BackupManagerService:
                     f"disponíveis {(free_dst / 1024**3):.2f} GB."
                 )
 
+            src_os_family = detect_os_family(os_version, profile["id"], boot_root)
             manifest = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
                 "source_profile_id": profile["id"],
                 "source_profile_name": profile["name"],
                 "source_os_version": os_version,
+                "source_os_family": src_os_family,
                 "hardware_class": hardware_class,
+                "hardware_family": hardware_class,
                 "dtb_files": sorted(set(dtb_names)),
                 "format": fmt,
                 "include_images": include_images,
@@ -701,18 +778,108 @@ class BackupManagerService:
             for cid in sorted(con_counts.keys())
         ]
 
+        raw_hw = (
+            (manifest.get("hardware_family") or manifest.get("hardware_class") or "unknown")
+            if manifest
+            else "unknown"
+        )
+        inferred_from_dtb = False
+        hardware_confidence = "manifest" if raw_hw not in UNTRUSTED_HW_STATES else "low"
+
+        # Retroactive DTB inference for legacy backups saved with hardware_class="unknown"
+        if raw_hw in UNTRUSTED_HW_STATES:
+            inferred_hw, inferred_conf = self._infer_hardware_from_backup_dtbs(src, is_zip)
+            if inferred_hw not in UNTRUSTED_HW_STATES:
+                raw_hw = inferred_hw
+                inferred_from_dtb = True
+                hardware_confidence = inferred_conf
+
+        src_os_version = (
+            (manifest.get("source_os_version") or "")
+            if manifest
+            else ""
+        )
+        src_profile_id = (manifest.get("source_profile_id") or "") if manifest else ""
+        src_os_family = (
+            (manifest.get("source_os_family") or "")
+            if manifest
+            else ""
+        )
+        if not src_os_family or src_os_family == "unknown":
+            boot_sub = str(src / "boot") if (not is_zip and (src / "boot").is_dir()) else None
+            src_os_family = detect_os_family(src_os_version, src_profile_id, boot_sub)
+
         return {
             "source_path": str(src),
             "format": "zip" if is_zip else "folder",
             "has_manifest": manifest is not None,
             "created_at": manifest.get("created_at", "") if manifest else "",
-            "source_os": (manifest.get("source_os_version") or manifest.get("source_profile_name") or "") if manifest else "",
-            "hardware_class": manifest.get("hardware_class", "unknown") if manifest else "unknown",
+            "source_os": (src_os_version or (manifest.get("source_profile_name") if manifest else "") or ""),
+            "source_os_family": src_os_family,
+            "hardware_class": raw_hw,
+            "hardware_family": raw_hw,
+            "inferred_from_dtb": inferred_from_dtb,
+            "hardware_confidence": hardware_confidence,
             "dtb_files": manifest.get("dtb_files", []) if manifest else [],
             "modules": modules_out,
             "consoles": consoles_out,
             "total_bytes": sum(m["size_bytes"] for m in modules_out) + sum(c["size_bytes"] for c in consoles_out),
         }
+
+    @staticmethod
+    def _infer_hardware_from_backup_dtbs(src: Path, is_zip: bool) -> tuple[str, str]:
+        """Inspect .dtb binaries inside a legacy backup folder or ZIP to recover hardware family."""
+        dtb_blobs: list[tuple[str, bytes]] = []
+        try:
+            if is_zip:
+                with zipfile.ZipFile(src, "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir() or info.file_size <= 0 or info.file_size > 2 * 1024 * 1024:
+                            continue
+                        norm = info.filename.replace("\\", "/")
+                        parts = Path(norm).parts
+                        if len(parts) >= 2 and parts[0].lower() in {"dtb", "boot"} and parts[-1].lower().endswith(".dtb"):
+                            dtb_blobs.append((parts[-1], zf.read(info)))
+                            if len(dtb_blobs) >= 6:
+                                break
+            elif src.is_dir():
+                for sub in ("dtb", "boot"):
+                    sdir = src / sub
+                    if not sdir.is_dir():
+                        continue
+                    for p in sorted(sdir.glob("*.dtb")):
+                        if p.is_file() and 0 < p.stat().st_size <= 2 * 1024 * 1024:
+                            dtb_blobs.append((p.name, p.read_bytes()))
+                            if len(dtb_blobs) >= 6:
+                                break
+        except Exception:
+            return "unknown", "low"
+
+        if not dtb_blobs:
+            return "unknown", "low"
+
+        analyzer = DtbAnalyzer()
+        families: set[str] = set()
+        best_conf = "low"
+        for fname, raw in dtb_blobs:
+            try:
+                res = analyzer.analyze_dtb_bytes(fname, raw)
+                fam = str(res.get("hardware_family") or "unknown")
+                mtype = str((res.get("dtb") or {}).get("match_type") or "")
+                if fam not in UNTRUSTED_HW_STATES:
+                    families.add(fam)
+                    if mtype == "exact_md5":
+                        best_conf = "high"
+                    elif best_conf != "high":
+                        best_conf = "medium"
+            except Exception:
+                continue
+
+        if len(families) == 1:
+            return next(iter(families)), best_conf
+        if len(families) > 1:
+            return "ambiguous", "low"
+        return "unknown", "low"
 
     def start_restore_job(
         self,
@@ -723,7 +890,12 @@ class BackupManagerService:
         modules: Optional[list[str]] = None,
         console_ids: Optional[list[str]] = None,
         target_hardware_class: str = "unknown",
+        target_hardware_family: str = "",
+        target_os_version: str = "",
+        target_os_family: str = "",
         allow_hardware_mismatch: bool = False,
+        expected_rom_media_token: str = "",
+        expected_boot_media_token: str = "",
     ) -> dict[str, Any]:
         info = self.inspect_backup_source(source_path)
         selected_modules = [m.lower() for m in (modules or [])]
@@ -731,19 +903,56 @@ class BackupManagerService:
         if not selected_modules and not selected_consoles:
             raise ValueError("Selecione pelo menos um módulo ou console para restaurar.")
 
-        # Hardware safety guard for DTB / Boot restoration across different R36S revisions
-        src_hw = info.get("hardware_class", "unknown")
-        if (
-            not allow_hardware_mismatch
-            and any(m in selected_modules for m in ("dtb", "boot"))
-            and src_hw not in {"unknown", ""}
-            and target_hardware_class not in {"unknown", ""}
-            and src_hw != target_hardware_class
-        ):
-            raise ValueError(
-                f"Trava de segurança: este backup de Boot/DTB é de '{src_hw}', mas o cartão conectado é '{target_hardware_class}'. "
-                "Desmarque Boot/DTB para restaurar apenas jogos, BIOS, saves e ports com segurança."
+        # Media-session guard: abort with MediaMismatchError (HTTP 409) if SD card was swapped
+        if expected_rom_media_token.strip() and rom_root:
+            cur_rom = get_volume_identity(rom_root)
+            if not cur_rom["exists"] or cur_rom["media_token"] != expected_rom_media_token.strip():
+                raise MediaMismatchError(
+                    "O cartão SD de destino (ROMs) foi desconectado ou trocado desde a última leitura. "
+                    "Reescaneie o cartão antes de restaurar."
+                )
+        if expected_boot_media_token.strip() and boot_root:
+            cur_boot = get_volume_identity(boot_root)
+            if not cur_boot["exists"] or cur_boot["media_token"] != expected_boot_media_token.strip():
+                raise MediaMismatchError(
+                    "A partição BOOT do cartão SD foi desconectada ou trocada desde a última leitura. "
+                    "Reescaneie o cartão antes de restaurar."
+                )
+
+        # Dual Fail-Safe guard for DTB / Boot restoration: checks BOTH Hardware Family AND OS Family.
+        # Portable data modules (roms, saves, bios, ports, themes) are NEVER blocked by this guard.
+        if not allow_hardware_mismatch and any(m in selected_modules for m in ("dtb", "boot")):
+            src_hw = str(info.get("hardware_family") or info.get("hardware_class") or "unknown").strip()
+            tgt_hw = (target_hardware_family or "").strip() or (target_hardware_class or "").strip() or "unknown"
+
+            if src_hw in UNTRUSTED_HW_STATES or tgt_hw in UNTRUSTED_HW_STATES:
+                raise ValueError(
+                    f"Trava de segurança (fail-safe): não é permitido restaurar Boot/DTB automaticamente quando "
+                    f"o hardware de origem ('{src_hw}') ou destino ('{tgt_hw}') não está confirmado. "
+                    "Desmarque Boot/DTB para restaurar apenas jogos, BIOS, saves e ports com segurança."
+                )
+            if src_hw != tgt_hw:
+                raise ValueError(
+                    f"Trava de segurança: este backup de Boot/DTB é de '{src_hw}', mas o cartão conectado é '{tgt_hw}'. "
+                    "Desmarque Boot/DTB para restaurar apenas jogos, BIOS, saves e ports com segurança."
+                )
+
+            src_os = str(info.get("source_os_family") or "unknown").strip().lower()
+            tgt_os = (target_os_family or "").strip().lower() or detect_os_family(
+                target_os_version, profile_id or "", boot_root
             )
+            if src_os in {"", "unknown"} or tgt_os in {"", "unknown"}:
+                raise ValueError(
+                    f"Trava de segurança (fail-safe): o sistema operacional de origem ('{src_os or 'unknown'}') "
+                    f"ou destino ('{tgt_os or 'unknown'}') não foi identificado — restauração de Boot/DTB bloqueada "
+                    "para evitar misturar kernels incompatíveis. Desmarque Boot/DTB para restaurar jogos e saves."
+                )
+            if src_os != tgt_os:
+                raise ValueError(
+                    f"Trava de segurança: este backup de Boot/DTB é do sistema '{src_os}', mas o cartão conectado "
+                    f"está com '{tgt_os}'. Mesmo no mesmo aparelho, restaurar Boot/DTB entre sistemas diferentes "
+                    "causa tela preta ou falha de boot. Desmarque Boot/DTB para restaurar apenas jogos, BIOS e saves."
+                )
 
         job_id = uuid.uuid4().hex[:10]
         now = time.time()
@@ -768,9 +977,28 @@ class BackupManagerService:
         with self._jobs_lock:
             self._jobs[job_id] = job
 
+        initial_rom_token = (
+            expected_rom_media_token.strip()
+            or (get_volume_identity(rom_root)["media_token"] if rom_root else "")
+        )
+        initial_boot_token = (
+            expected_boot_media_token.strip()
+            or (get_volume_identity(boot_root)["media_token"] if boot_root else "")
+        )
+
         thread = threading.Thread(
             target=self._run_restore_job,
-            args=(job_id, Path(source_path), boot_root, rom_root, profile_id, selected_modules, selected_consoles),
+            args=(
+                job_id,
+                Path(source_path),
+                boot_root,
+                rom_root,
+                profile_id,
+                selected_modules,
+                selected_consoles,
+                initial_rom_token,
+                initial_boot_token,
+            ),
             daemon=True,
         )
         thread.start()
@@ -785,11 +1013,33 @@ class BackupManagerService:
         profile_id: Optional[str],
         selected_modules: list[str],
         selected_consoles: list[str],
+        expected_rom_token: str = "",
+        expected_boot_token: str = "",
     ) -> None:
         try:
             profile, rom_base = self._resolve_profile_and_base(rom_root, profile_id)
             boot_dir = Path(boot_root) if boot_root and Path(boot_root).is_dir() else None
             sys_folder_map = {s["id"].lower(): s["folder"] for s in profile.get("systems", [])}
+            last_media_check = time.monotonic()
+
+            def _verify_media_in_flight(force: bool = False) -> None:
+                nonlocal last_media_check
+                now_m = time.monotonic()
+                if not force and (now_m - last_media_check) < 1.0:
+                    return
+                last_media_check = now_m
+                if expected_rom_token and rom_root:
+                    cur = get_volume_identity(rom_root)
+                    if not cur["exists"] or cur["media_token"] != expected_rom_token:
+                        raise MediaMismatchError(
+                            "Cartão SD (ROMs) foi removido ou trocado durante a restauração! Operação interrompida."
+                        )
+                if expected_boot_token and boot_root:
+                    cur_b = get_volume_identity(boot_root)
+                    if not cur_b["exists"] or cur_b["media_token"] != expected_boot_token:
+                        raise MediaMismatchError(
+                            "Partição BOOT foi removida ou trocada durante a restauração! Operação interrompida."
+                        )
 
             def _map_dest(rel_parts: tuple[str, ...]) -> Optional[Path]:
                 if not rel_parts:
@@ -875,6 +1125,7 @@ class BackupManagerService:
                     total_bytes = sum(i.file_size for i, _ in entries)
                     _emit(True)
                     for info, dest in entries:
+                        _verify_media_in_flight(False)
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         with zf.open(info, "r") as sh, dest.open("wb") as dh:
                             while True:
@@ -899,6 +1150,7 @@ class BackupManagerService:
                 total_bytes = sum(fp.stat().st_size for fp, _ in file_entries if fp.is_file())
                 _emit(True)
                 for fp, dest in file_entries:
+                    _verify_media_in_flight(False)
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with fp.open("rb") as sh, dest.open("wb") as dh:
                         while True:
