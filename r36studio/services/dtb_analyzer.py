@@ -1,7 +1,8 @@
-"""DTB (Device Tree Blob) analyzer, Original vs Clone classifier, and backup service."""
+"""DTB (Device Tree Blob) analyzer with FDT binary parsing, ambiguity detection, and modular OS/hardware registries."""
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import re
@@ -16,6 +17,11 @@ from r36studio.models import (
     OsCompatibilityItem,
 )
 from r36studio.paths import get_backups_dir, get_database_dir
+from r36studio.services.fdt_parser import parse_fdt_bytes
+from r36studio.services.os_detectors import detect_boot_os, detect_builtin_selectors
+
+DTB_REF_RE = re.compile(r"([A-Za-z0-9_.-]+\.dtb)", re.IGNORECASE)
+UNCONFIRMED_FAMILIES = {"unknown", "ambiguous", "incompatible_fake"}
 
 
 def _hash_file(path: Path) -> tuple[str, str]:
@@ -33,10 +39,34 @@ def _extract_ascii_strings(data: bytes, min_len: int = 4) -> str:
     return "\n".join(t.decode("ascii", errors="ignore") for t in tokens)
 
 
+def _extract_bootloader_dtb_refs(boot_root: Path) -> list[str]:
+    """Read boot.ini, extlinux/extlinux.conf, and config.ini to identify active boot .dtb filename(s)."""
+    refs: list[str] = []
+    seen: set[str] = set()
+    for rel in ("extlinux/extlinux.conf", "boot.ini", "config.ini"):
+        cfg = boot_root / rel
+        if not cfg.is_file():
+            continue
+        try:
+            for line in cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                for m in DTB_REF_RE.findall(stripped):
+                    low = m.lower()
+                    if low not in seen:
+                        seen.add(low)
+                        refs.append(m)
+        except OSError:
+            pass
+    return refs
+
+
 class DtbAnalyzer:
     def __init__(self, database_dir: Optional[Path] = None) -> None:
         self.database_dir = database_dir or get_database_dir()
         self.signatures: dict[str, Any] = {}
+        self.hardware_families: dict[str, Any] = {}
         self.os_catalog: list[dict[str, Any]] = []
         self.reload()
 
@@ -48,10 +78,18 @@ class DtbAnalyzer:
         else:
             self.signatures = {
                 "known_hashes": [],
+                "panel_init_signatures": [],
                 "filename_heuristics": [],
                 "binary_string_heuristics": [],
                 "panel_driver_tokens": [],
             }
+
+        hw_path = self.database_dir / "hardware_families.json"
+        if hw_path.exists():
+            with hw_path.open("r", encoding="utf-8") as fh:
+                self.hardware_families = json.load(fh).get("families", {})
+        else:
+            self.hardware_families = {}
 
         cat_path = self.database_dir / "os_catalog.json"
         if cat_path.exists():
@@ -60,111 +98,66 @@ class DtbAnalyzer:
         else:
             self.os_catalog = []
 
-    def _find_dtb_files(self, boot_root: Path) -> list[Path]:
+    def _find_root_dtb_files(self, boot_root: Path) -> list[Path]:
+        """Find ONLY root-level .dtb files (never mixes selector subdirs like dtb/clone/ or consoles/)."""
         if not boot_root.exists():
             return []
-        found: list[Path] = []
         if boot_root.is_file() and boot_root.suffix.lower() == ".dtb":
             return [boot_root]
+        return sorted(p for p in boot_root.glob("*.dtb") if p.is_file())
 
-        for p in sorted(boot_root.glob("*.dtb")):
-            found.append(p)
-        # Check common immediate subdirectories without traversing entire ROM trees
-        for sub_name in ("dtb", "dtbs", "boot", "panel", "panels"):
-            sub = boot_root / sub_name
-            if sub.is_dir():
-                for p in sorted(sub.glob("*.dtb")):
-                    found.append(p)
-        return found
+    def _family_display(self, family_id: str) -> str:
+        meta = self.hardware_families.get(family_id)
+        if meta and meta.get("display_name"):
+            return str(meta["display_name"])
+        fallback = {
+            "original_r36s": "R36S Original",
+            "r36_variants": "Derivados RK3326 (R36H / R36XX / Plus)",
+            "clone_k36": "Clone · K36",
+            "soysauce_y3506": "SoySauce · Y3506",
+            "clone_g80c": "Clone · G80C/G80CA",
+            "incompatible_fake": "Incompatível (Não-RK3326)",
+            "ambiguous": "Hardware Ambíguo (Requer Confirmação)",
+            "unknown": "Hardware Desconhecido",
+        }
+        return fallback.get(family_id, family_id)
 
-    def analyze_dtb_file(self, dtb_path: Path) -> DtbFileReport:
+    def analyze_dtb_file(self, dtb_path: Path, is_active_boot_dtb: bool = True) -> DtbFileReport:
         md5_hex, sha256_hex = _hash_file(dtb_path)
         size_bytes = dtb_path.stat().st_size
         raw_bytes = dtb_path.read_bytes()
+        fdt = parse_fdt_bytes(raw_bytes)
         ascii_blob = _extract_ascii_strings(raw_bytes).lower()
+
+        # Combine structured FDT root strings + ASCII strings for rule matching
+        fdt_text = " ".join([*fdt["root_compatible"], fdt["root_model"]]).lower()
+        searchable_blob = f"{fdt_text}\n{ascii_blob}"
 
         detected_strings: list[str] = []
         string_family_votes: list[str] = []
         for rule in self.signatures.get("binary_string_heuristics", []):
             needle = rule["needle"].lower()
-            if needle in ascii_blob:
+            if needle in searchable_blob:
                 detected_strings.append(rule["label"])
                 string_family_votes.append(rule["hardware_family"])
 
-        panel_drivers: list[str] = []
+        panel_drivers: list[str] = list(fdt.get("panel_compatibles") or [])
         for token in self.signatures.get("panel_driver_tokens", []):
-            if token.lower() in ascii_blob:
+            if token.lower() in ascii_blob and token not in panel_drivers:
                 panel_drivers.append(token)
 
-        # 1. Exact MD5 database match
-        for entry in self.signatures.get("known_hashes", []):
-            if entry.get("md5", "").lower() == md5_hex:
-                return DtbFileReport(
-                    filename=dtb_path.name,
-                    path=str(dtb_path),
-                    size_bytes=size_bytes,
-                    md5=md5_hex,
-                    sha256=sha256_hex,
-                    match_type="exact_md5",
-                    hardware_family=entry.get("hardware_family", "unknown"),
-                    classification=entry.get("classification", "Hardware Identificado"),
-                    panel_name=entry.get("panel_name", "Painel Identificado"),
-                    detected_strings=detected_strings,
-                    panel_drivers=panel_drivers,
-                    notes=entry.get("notes", ""),
-                    pr_snippet=self._build_pr_snippet(
-                        dtb_path.name,
-                        md5_hex,
-                        sha256_hex,
-                        entry.get("hardware_family", "unknown"),
-                        entry.get("classification", ""),
-                        entry.get("panel_name", ""),
-                    ),
-                )
+        pmic_str = ", ".join(fdt.get("pmics") or [])
+        panel_init_md5 = str(fdt.get("panel_init_md5") or "")
+        common_fdt_kwargs = {
+            "panel_init_md5": panel_init_md5,
+            "fdt_compatible": fdt.get("root_compatible") or [],
+            "fdt_model": fdt.get("root_model") or "",
+            "pmic": pmic_str,
+            "is_active_boot_dtb": is_active_boot_dtb,
+        }
 
-        # 2. Filename + binary string heuristics
-        lower_name = dtb_path.name.lower()
-        for rule in self.signatures.get("filename_heuristics", []):
-            if rule["pattern"].lower() == lower_name:
-                family = rule.get("hardware_family", "unknown")
-                notes = (
-                    "MD5 exato ainda não cadastrado na base comunitária; classificado pelo nome do arquivo "
-                    "e pelas strings internas da Device Tree."
-                )
-                return DtbFileReport(
-                    filename=dtb_path.name,
-                    path=str(dtb_path),
-                    size_bytes=size_bytes,
-                    md5=md5_hex,
-                    sha256=sha256_hex,
-                    match_type="heuristic",
-                    hardware_family=family,
-                    classification=rule.get("classification", "Correspondência por Heurística"),
-                    panel_name=rule.get("panel_hint", "Variante de Painel (MD5 não verificado)"),
-                    detected_strings=detected_strings,
-                    panel_drivers=panel_drivers,
-                    notes=notes,
-                    pr_snippet=self._build_pr_snippet(
-                        dtb_path.name,
-                        md5_hex,
-                        sha256_hex,
-                        family,
-                        rule.get("classification", ""),
-                        rule.get("panel_hint", ""),
-                    ),
-                )
-
-        # 3. Binary string fallback even if filename was renamed
-        if string_family_votes:
-            if "incompatible_fake" in string_family_votes:
-                family = "incompatible_fake"
-                classification = "Incompatível (Allwinner / GB350)"
-            elif "clone_k36" in string_family_votes:
-                family = "clone_k36"
-                classification = "Clone · K36 / RK3326-EVB"
-            else:
-                family = "original_r36s"
-                classification = "R36S Original"
+        # 0. Fake / Non-RK3326 hardware ALWAYS wins immediately (safety first!)
+        if "incompatible_fake" in string_family_votes:
             return DtbFileReport(
                 filename=dtb_path.name,
                 path=str(dtb_path),
@@ -172,17 +165,202 @@ class DtbAnalyzer:
                 md5=md5_hex,
                 sha256=sha256_hex,
                 match_type="heuristic",
-                hardware_family=family,
-                classification=classification,
+                hardware_family="incompatible_fake",
+                candidate_families=["incompatible_fake"],
+                classification="Incompatível (Não-RK3326: Allwinner / GB350 / S905)",
+                panel_name=", ".join(panel_drivers) if panel_drivers else "Chip Não-RK3326",
+                detected_strings=detected_strings,
+                panel_drivers=panel_drivers,
+                notes="Chip não-RK3326 detectado. NÃO grave imagens ArkOS/dArkOS/ROCKNIX/AmberELEC neste aparelho.",
+                pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, "incompatible_fake", "Incompatível", "N/A", panel_init_md5),
+                **common_fdt_kwargs,
+            )
+
+        # 1. Exact MD5 database match (verified)
+        for entry in self.signatures.get("known_hashes", []):
+            if entry.get("md5", "").lower() == md5_hex:
+                fam = entry.get("hardware_family", "unknown")
+                return DtbFileReport(
+                    filename=dtb_path.name,
+                    path=str(dtb_path),
+                    size_bytes=size_bytes,
+                    md5=md5_hex,
+                    sha256=sha256_hex,
+                    match_type="exact_md5",
+                    hardware_family=fam,
+                    candidate_families=[fam],
+                    classification=entry.get("classification", self._family_display(fam)),
+                    panel_name=entry.get("panel_name", "Painel Identificado"),
+                    detected_strings=detected_strings,
+                    panel_drivers=panel_drivers,
+                    notes=entry.get("notes", ""),
+                    pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, fam, entry.get("classification", ""), entry.get("panel_name", ""), panel_init_md5),
+                    **common_fdt_kwargs,
+                )
+
+        # 2. Structural FDT `panel-init-sequence` MD5 match (verified even when DTB is renamed/recompiled)
+        if panel_init_md5:
+            for p_entry in self.signatures.get("panel_init_signatures", []):
+                if p_entry.get("panel_init_md5", "").lower() == panel_init_md5:
+                    fam = p_entry.get("hardware_family", "unknown")
+                    return DtbFileReport(
+                        filename=dtb_path.name,
+                        path=str(dtb_path),
+                        size_bytes=size_bytes,
+                        md5=md5_hex,
+                        sha256=sha256_hex,
+                        match_type="fdt_panel_hash",
+                        hardware_family=fam,
+                        candidate_families=[fam],
+                        classification=p_entry.get("classification", self._family_display(fam)),
+                        panel_name=p_entry.get("panel_name", "Painel Verificado via FDT"),
+                        detected_strings=detected_strings,
+                        panel_drivers=panel_drivers,
+                        notes=p_entry.get("notes", "Identificado via hash exato de panel-init-sequence no FDT."),
+                        pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, fam, p_entry.get("classification", ""), p_entry.get("panel_name", ""), panel_init_md5),
+                        **common_fdt_kwargs,
+                    )
+
+        unique_string_families = sorted(set(string_family_votes))
+
+        # 3. Filename glob heuristics (explicitly handles ambiguous filenames & filename-vs-FDT conflicts)
+        lower_name = dtb_path.name.lower()
+        for rule in self.signatures.get("filename_heuristics", []):
+            pattern = str(rule.get("pattern") or "").lower()
+            if not pattern or not fnmatch.fnmatch(lower_name, pattern):
+                continue
+
+            amb_cands = list(rule.get("ambiguous_candidates") or [])
+            if amb_cands:
+                # Can internal FDT/string votes uniquely disambiguate among candidates?
+                narrowed = [f for f in unique_string_families if f in amb_cands]
+                if len(narrowed) == 1:
+                    fam = narrowed[0]
+                    return DtbFileReport(
+                        filename=dtb_path.name,
+                        path=str(dtb_path),
+                        size_bytes=size_bytes,
+                        md5=md5_hex,
+                        sha256=sha256_hex,
+                        match_type="heuristic",
+                        hardware_family=fam,
+                        candidate_families=[fam],
+                        classification=self._family_display(fam),
+                        panel_name=rule.get("panel_hint", "Desambiguado via FDT/strings"),
+                        detected_strings=detected_strings,
+                        panel_drivers=panel_drivers,
+                        notes="Nome de arquivo ambíguo, mas desambiguado pelas strings FDT internas.",
+                        pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, fam, self._family_display(fam), rule.get("panel_hint", ""), panel_init_md5),
+                        **common_fdt_kwargs,
+                    )
+                cands_all = sorted(set(amb_cands) | set(unique_string_families))
+                return DtbFileReport(
+                    filename=dtb_path.name,
+                    path=str(dtb_path),
+                    size_bytes=size_bytes,
+                    md5=md5_hex,
+                    sha256=sha256_hex,
+                    match_type="ambiguous",
+                    hardware_family="ambiguous",
+                    candidate_families=cands_all,
+                    classification=rule.get("classification", "DTB Ambíguo"),
+                    panel_name=rule.get("panel_hint", "Requer confirmação de hardware"),
+                    detected_strings=detected_strings,
+                    panel_drivers=panel_drivers,
+                    notes=(
+                        f"Nome '{dtb_path.name}' é usado por múltiplas famílias ({', '.join(cands_all)}) "
+                        "e o MD5/panel-init-sequence não está cadastrado. Ações automáticas de boot/DTB ficam bloqueadas."
+                    ),
+                    pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, "ambiguous", "Ambíguo", rule.get("panel_hint", ""), panel_init_md5),
+                    **common_fdt_kwargs,
+                )
+
+            fam = str(rule.get("hardware_family") or "unknown")
+            # Detect conflict: e.g., SoySauce or G80C DTB renamed to rk3326-r35s-linux.dtb
+            conflicting = [f for f in unique_string_families if f != fam]
+            if conflicting and fam not in unique_string_families:
+                cands_conflict = sorted({fam, *conflicting})
+                return DtbFileReport(
+                    filename=dtb_path.name,
+                    path=str(dtb_path),
+                    size_bytes=size_bytes,
+                    md5=md5_hex,
+                    sha256=sha256_hex,
+                    match_type="ambiguous",
+                    hardware_family="ambiguous",
+                    candidate_families=cands_conflict,
+                    classification=f"Conflito Nome vs FDT ({', '.join(cands_conflict)})",
+                    panel_name=", ".join(panel_drivers) if panel_drivers else rule.get("panel_hint", "Conflito DTB"),
+                    detected_strings=detected_strings,
+                    panel_drivers=panel_drivers,
+                    notes=(
+                        f"O nome '{dtb_path.name}' sugere '{fam}', mas o conteúdo interno indica {conflicting}. "
+                        "Marcado como ambíguo por segurança."
+                    ),
+                    pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, "ambiguous", "Conflito", rule.get("panel_hint", ""), panel_init_md5),
+                    **common_fdt_kwargs,
+                )
+
+            return DtbFileReport(
+                filename=dtb_path.name,
+                path=str(dtb_path),
+                size_bytes=size_bytes,
+                md5=md5_hex,
+                sha256=sha256_hex,
+                match_type="heuristic",
+                hardware_family=fam,
+                candidate_families=[fam],
+                classification=rule.get("classification", self._family_display(fam)),
+                panel_name=rule.get("panel_hint", "Variante de Painel (MD5 não verificado)"),
+                detected_strings=detected_strings,
+                panel_drivers=panel_drivers,
+                notes="MD5 exato ainda não cadastrado na base comunitária; classificado pelo padrão do arquivo e FDT.",
+                pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, fam, rule.get("classification", ""), rule.get("panel_hint", ""), panel_init_md5),
+                **common_fdt_kwargs,
+            )
+
+        # 4. Binary string / FDT compatible fallback (never silences multi-family conflicts)
+        if len(unique_string_families) == 1:
+            fam = unique_string_families[0]
+            cls = self._family_display(fam)
+            return DtbFileReport(
+                filename=dtb_path.name,
+                path=str(dtb_path),
+                size_bytes=size_bytes,
+                md5=md5_hex,
+                sha256=sha256_hex,
+                match_type="heuristic",
+                hardware_family=fam,
+                candidate_families=[fam],
+                classification=cls,
                 panel_name=", ".join(panel_drivers) if panel_drivers else "DTB Personalizado/Renomeado",
                 detected_strings=detected_strings,
                 panel_drivers=panel_drivers,
                 notes="Classificado a partir das strings FDT internas do binário DTB.",
-                pr_snippet=self._build_pr_snippet(
-                    dtb_path.name, md5_hex, sha256_hex, family, classification, "TBD"
-                ),
+                pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, fam, cls, "TBD", panel_init_md5),
+                **common_fdt_kwargs,
             )
 
+        if len(unique_string_families) > 1:
+            return DtbFileReport(
+                filename=dtb_path.name,
+                path=str(dtb_path),
+                size_bytes=size_bytes,
+                md5=md5_hex,
+                sha256=sha256_hex,
+                match_type="ambiguous",
+                hardware_family="ambiguous",
+                candidate_families=unique_string_families,
+                classification=f"Hardware Ambíguo ({', '.join(unique_string_families)})",
+                panel_name=", ".join(panel_drivers) if panel_drivers else "Múltiplas assinaturas FDT",
+                detected_strings=detected_strings,
+                panel_drivers=panel_drivers,
+                notes="Múltiplas famílias candidatas encontradas no DTB; confirmação manual necessária.",
+                pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, "ambiguous", "Ambíguo", "TBD", panel_init_md5),
+                **common_fdt_kwargs,
+            )
+
+        # 5. Unknown fallback — still exposes real FDT structural telemetry (compatible, PMIC, panel-init MD5)
         return DtbFileReport(
             filename=dtb_path.name,
             path=str(dtb_path),
@@ -191,14 +369,14 @@ class DtbAnalyzer:
             sha256=sha256_hex,
             match_type="unknown",
             hardware_family="unknown",
+            candidate_families=[],
             classification="Hardware Desconhecido / DTB não reconhecido",
-            panel_name=", ".join(panel_drivers) if panel_drivers else "Painel Não Identificado",
+            panel_name=", ".join(panel_drivers) if panel_drivers else (f"FDT panel MD5 {panel_init_md5[:10]}" if panel_init_md5 else "Painel Não Identificado"),
             detected_strings=detected_strings,
             panel_drivers=panel_drivers,
-            notes="Envie este hash DTB via Pull Request ou Issue no GitHub para expandir a base do R36Studio.",
-            pr_snippet=self._build_pr_snippet(
-                dtb_path.name, md5_hex, sha256_hex, "unknown", "Desconhecido", "Painel Desconhecido"
-            ),
+            notes="Envie este hash DTB (e panel_init_md5) via Issue/PR para expandir a base comunitária do R36Studio.",
+            pr_snippet=self._build_pr_snippet(dtb_path.name, md5_hex, sha256_hex, "unknown", "Desconhecido", "Painel Desconhecido", panel_init_md5),
+            **common_fdt_kwargs,
         )
 
     @staticmethod
@@ -209,10 +387,12 @@ class DtbAnalyzer:
         family: str,
         classification: str,
         panel_name: str,
+        panel_init_md5: str = "",
     ) -> dict[str, Any]:
         return {
             "md5": md5_hex,
             "sha256": sha256_hex,
+            "panel_init_md5": panel_init_md5,
             "filename": filename,
             "hardware_family": family,
             "classification": classification,
@@ -239,6 +419,7 @@ class DtbAnalyzer:
         return {
             "dtb": report.model_dump(),
             "hardware_family": report.hardware_family,
+            "candidate_families": report.candidate_families,
             "classification": report.classification,
             "panel_summary": report.panel_name,
             "compatibility_matrix": [c.model_dump() for c in compat],
@@ -253,10 +434,10 @@ class DtbAnalyzer:
 
         upper_label = volume_label.strip().upper()
         if upper_label == "EMUELEC":
-            partition_hints.append("Rótulo de volume 'EMUELEC' indica fortemente um R36S clone de fábrica.")
+            partition_hints.append("Rótulo de volume 'EMUELEC' indica imagem de clone de fábrica (K36 / G80C / SoySauce).")
         elif upper_label == "BOOT":
-            partition_hints.append("Rótulo de volume 'BOOT' detectado (partição de boot padrão ArkOS / clone).")
-        elif upper_label in {"ROCKNIX", "AMBERELEC"}:
+            partition_hints.append("Rótulo de volume 'BOOT' detectado (partição de boot padrão ArkOS / dArkOS / clone).")
+        elif upper_label in {"ROCKNIX", "AMBERELEC", "PAN4ELEC", "DARKOS"}:
             partition_hints.append(f"Rótulo de volume '{upper_label}' detectado.")
 
         if (root / "SYSTEM").exists() and upper_label == "EMUELEC":
@@ -264,66 +445,138 @@ class DtbAnalyzer:
         if (root / "boot.ini").exists():
             partition_hints.append("Arquivo boot.ini presente na partição de boot.")
 
-        dtb_paths = self._find_dtb_files(root)
-        dtb_reports = [self.analyze_dtb_file(p) for p in dtb_paths]
+        builtin_selectors = detect_builtin_selectors(root)
+        active_refs = {r.lower() for r in _extract_bootloader_dtb_refs(root)}
+        root_dtbs = self._find_root_dtb_files(root)
 
-        # Determine overall hardware family
+        # Prioritize ONLY the DTB(s) actively referenced by the bootloader; never let selector folders hijack detection!
+        active_dtbs = [p for p in root_dtbs if p.name.lower() in active_refs] if active_refs else []
+        if active_dtbs:
+            selected_paths = active_dtbs
+            evidence_source = "active_bootloader_dtb"
+        elif len(root_dtbs) == 1:
+            selected_paths = root_dtbs
+            evidence_source = "single_root_dtb"
+        elif len(root_dtbs) > 1:
+            selected_paths = root_dtbs
+            evidence_source = "multi_root_dtb"
+        elif builtin_selectors:
+            selected_paths = []
+            evidence_source = "multi_board_unconfigured"
+        else:
+            selected_paths = []
+            evidence_source = "no_dtb"
+
+        dtb_reports = [self.analyze_dtb_file(p, is_active_boot_dtb=True) for p in selected_paths]
+
         family = "unknown"
+        candidate_families: list[str] = []
         confidence = "low"
+        confidence_level = "unknown"
         classification = "Dispositivo Não Identificado"
-        panel_summary = "Nenhum arquivo DTB encontrado"
+        panel_summary = "Nenhum arquivo DTB ativo encontrado"
 
         if dtb_reports:
-            # Prioritize exact_md5 > heuristic > unknown, and clone indicators if present
-            clone_reports = [r for r in dtb_reports if r.hardware_family == "clone_k36"]
-            orig_reports = [r for r in dtb_reports if r.hardware_family == "original_r36s"]
-
-            if clone_reports:
-                primary = sorted(
-                    clone_reports, key=lambda r: 0 if r.match_type == "exact_md5" else 1
-                )[0]
-                family = "clone_k36"
+            fams_found = {r.hardware_family for r in dtb_reports}
+            if "incompatible_fake" in fams_found:
+                primary = next(r for r in dtb_reports if r.hardware_family == "incompatible_fake")
+                family = "incompatible_fake"
+                candidate_families = ["incompatible_fake"]
                 classification = primary.classification
                 panel_summary = primary.panel_name
-                confidence = "high" if primary.match_type == "exact_md5" else "medium"
+                confidence = "high"
+                confidence_level = "verified"
                 warnings.append(
-                    "Placa clone detectada! NÃO grave o ArkOS oficial ou AmberELEC padrão — "
-                    "isso causará tela preta ou controles invertidos. Use ArkOS4Clone ou ArkOS-K36."
+                    "Chip não-RK3326 detectado! NÃO grave ArkOS, dArkOS, ROCKNIX ou AmberELEC neste cartão."
                 )
-            elif orig_reports:
-                primary = sorted(
-                    orig_reports, key=lambda r: 0 if r.match_type == "exact_md5" else 1
-                )[0]
-                family = "original_r36s"
-                classification = primary.classification
-                panel_summary = primary.panel_name
-                confidence = "high" if primary.match_type == "exact_md5" else "medium"
             else:
-                panel_summary = dtb_reports[0].panel_name
-                warnings.append(
-                    "Arquivos DTB foram encontrados, mas nenhum correspondeu a uma assinatura conhecida ainda. "
-                    "Sempre faça backup dos seus arquivos .dtb originais antes de gravar um novo sistema."
-                )
+                concrete_reports = [r for r in dtb_reports if r.hardware_family not in UNCONFIRMED_FAMILIES]
+                concrete_fams = sorted({r.hardware_family for r in concrete_reports})
+                ambiguous_reports = [r for r in dtb_reports if r.hardware_family == "ambiguous"]
+
+                if len(concrete_fams) == 1 and not ambiguous_reports:
+                    primary = sorted(
+                        concrete_reports,
+                        key=lambda r: 0 if r.match_type in {"exact_md5", "fdt_panel_hash"} else 1,
+                    )[0]
+                    family = primary.hardware_family
+                    candidate_families = [family]
+                    classification = primary.classification
+                    panel_summary = primary.panel_name
+                    is_verified = primary.match_type in {"exact_md5", "fdt_panel_hash"}
+                    confidence = "high" if is_verified else "medium"
+                    confidence_level = "verified" if is_verified else "probable"
+                    if family in {"clone_k36", "soysauce_y3506", "clone_g80c"}:
+                        warnings.append(
+                            f"Placa {self._family_display(family)} detectada pelo DTB no SD! "
+                            "NÃO grave o ArkOS oficial de R36S Original — isso causará tela preta."
+                        )
+                elif len(concrete_fams) > 1 or ambiguous_reports:
+                    cands: set[str] = set(concrete_fams)
+                    for ar in ambiguous_reports:
+                        cands.update(ar.candidate_families)
+                    family = "ambiguous"
+                    candidate_families = sorted(cands)
+                    classification = f"Hardware Ambíguo ({', '.join(candidate_families)})"
+                    panel_summary = dtb_reports[0].panel_name
+                    confidence = "low"
+                    confidence_level = "ambiguous"
+                    warnings.append(
+                        "O arquivo DTB na partição BOOT corresponde a múltiplas famílias candidatas "
+                        f"({', '.join(candidate_families)}). O R36Studio permite leitura e backup, mas "
+                        "bloqueia ações automáticas de Boot/DTB até confirmação."
+                    )
+                else:
+                    panel_summary = dtb_reports[0].panel_name
+                    warnings.append(
+                        "Arquivos DTB foram encontrados, mas nenhum correspondeu a uma assinatura conhecida ainda. "
+                        "Sempre faça backup dos seus arquivos .dtb originais antes de gravar um novo sistema."
+                    )
         else:
-            if upper_label == "EMUELEC":
-                family = "clone_k36"
-                classification = "Provável Clone (Rótulo de Partição EmuELEC)"
+            if evidence_source == "multi_board_unconfigured":
+                panel_summary = f"Imagem multi-placa sem DTB selecionado ({', '.join(builtin_selectors)})"
+                warnings.append(
+                    "Esta imagem possui seletor próprio de placas/telas e ainda não tem um DTB ativo na raiz. "
+                    "Use o seletor da própria imagem antes do 1º boot."
+                )
+            elif upper_label == "EMUELEC":
+                family = "ambiguous"
+                candidate_families = ["clone_k36", "clone_g80c", "soysauce_y3506"]
+                classification = "Provável Clone (Rótulo EmuELEC — subfamília não confirmada)"
                 panel_summary = "Nenhum .dtb na raiz"
-                confidence = "medium"
-                warnings.append("Rótulo de partição EMUELEC detectado sem arquivos .dtb na raiz.")
+                confidence = "low"
+                confidence_level = "ambiguous"
+                evidence_source = "volume_label_only"
+                warnings.append(
+                    "Rótulo EMUELEC detectado sem .dtb na raiz: pode ser K36, G80C ou SoySauce. "
+                    "Ações destrutivas/injeção de DTB ficam bloqueadas até identificação confiável."
+                )
             else:
-                warnings.append("Nenhum arquivo .dtb encontrado na pasta de boot selecionada.")
+                warnings.append("Nenhum arquivo .dtb encontrado na raiz da pasta de boot selecionada.")
 
+        # Remind transparently that DTB reflects what is flashed on SD, not physically probed over USB
+        if dtb_reports and family not in {"unknown", "incompatible_fake"}:
+            partition_hints.append(
+                "Nota: identificação baseada no DTB gravado neste cartão SD (confirme se este sistema dava vídeo no seu aparelho)."
+            )
+
+        os_info = detect_boot_os(root, volume_label=volume_label, hardware_family=family)
+        destructive_allowed = confidence_level == "verified" and family not in UNCONFIRMED_FAMILIES
         compatibility = self._build_compatibility_matrix(family)
-        installed_os = self._detect_installed_os(root, upper_label, family)
 
         return HardwareDiagnosticReport(
             boot_path=str(root),
             hardware_family=family,
+            candidate_families=candidate_families,
             classification=classification,
             panel_summary=panel_summary,
-            installed_os=installed_os,
+            installed_os=os_info["display_name"],
+            detected_os_family=os_info["os_family"],
             confidence=confidence,
+            confidence_level=confidence_level,
+            evidence_source=evidence_source,
+            destructive_actions_allowed=destructive_allowed,
+            builtin_selectors=os_info["builtin_selectors"],
             partition_hints=partition_hints,
             dtb_files=dtb_reports,
             compatibility_matrix=compatibility,
@@ -332,29 +585,7 @@ class DtbAnalyzer:
 
     @staticmethod
     def _detect_installed_os(root: Path, upper_label: str, family: str) -> str:
-        ext_conf = root / "extlinux" / "extlinux.conf"
-        if ext_conf.is_file():
-            try:
-                text = ext_conf.read_text(encoding="utf-8", errors="ignore")
-                for line in text.splitlines():
-                    stripped = line.strip()
-                    if stripped.upper().startswith("LABEL "):
-                        label = stripped[6:].strip()
-                        if label:
-                            if family == "clone_k36" and "clone" not in label.lower():
-                                return f"{label} (Clone)"
-                            return label
-            except Exception:
-                pass
-        if upper_label == "EMUELEC":
-            return "EmuELEC"
-        if upper_label == "ROCKNIX":
-            return "ROCKNIX"
-        if upper_label == "AMBERELEC":
-            return "AmberELEC"
-        if (root / "boot.ini").is_file():
-            return "ArkOS (Clone)" if family == "clone_k36" else "ArkOS"
-        return ""
+        return str(detect_boot_os(root, volume_label=upper_label, hardware_family=family).get("display_name") or "")
 
     @staticmethod
     def get_backups_summary() -> dict[str, Any]:
@@ -384,25 +615,39 @@ class DtbAnalyzer:
 
     def _build_compatibility_matrix(self, family: str) -> list[OsCompatibilityItem]:
         items: list[OsCompatibilityItem] = []
+        fam_meta = self.hardware_families.get(family) or {}
+
         for entry in self.os_catalog:
             targets = entry.get("target_hardware", [])
             raw_status = entry.get("status", "")
-            if family == "unknown":
+            maint = entry.get("maintenance_status", "active")
+
+            if family == "incompatible_fake":
+                status = "incompatible"
+                reason = fam_meta.get(
+                    "incompatible_reason",
+                    "Chip não-RK3326 detectado — nenhuma imagem RK3326 é compatível.",
+                )
+            elif family in {"unknown", "ambiguous"}:
                 status = "caution"
-                reason = "Hardware ainda não confirmado — verifique seu arquivo DTB antes de gravar."
+                reason = (
+                    "Hardware ambíguo ou ainda não confirmado — confirme seu DTB antes de escolher/gravar uma ISO."
+                )
             elif family in targets:
-                if raw_status.startswith("recommended"):
+                if raw_status.startswith("recommended") and maint == "active":
                     status = "recommended"
-                    reason = "Melhor opção recomendada para a família da sua placa."
+                    reason = f"Melhor opção ativa recomendada para {self._family_display(family)}."
+                elif maint in {"archived", "legacy"}:
+                    status = "compatible"
+                    reason = "Compatível, mas arquivado/legado — prefira uma build ativamente mantida."
                 else:
                     status = "compatible"
-                    reason = "Compatível com a família da sua placa detectada."
+                    reason = f"Compatível com {self._family_display(family)}."
             else:
                 status = "incompatible"
-                reason = (
-                    "Feito para placas R36S Originais — causará tela preta em clones K36/EmuELEC."
-                    if family == "clone_k36"
-                    else "Voltado para placas clone K36/EmuELEC e não para o R36S original."
+                reason = fam_meta.get(
+                    "incompatible_reason",
+                    "Não compatível com a família de hardware detectada.",
                 )
 
             items.append(
@@ -428,7 +673,6 @@ class DtbAnalyzer:
         backup_folder.mkdir(parents=True, exist_ok=True)
 
         copied_files: list[str] = []
-        # Back up all DTB files, boot.ini, extlinux.conf, and bmp splash files
         patterns = ["*.dtb", "boot.ini", "*.cfg", "*.txt", "config.ini"]
         for pattern in patterns:
             for item in root.glob(pattern):
@@ -442,7 +686,6 @@ class DtbAnalyzer:
             shutil.copytree(extlinux_dir, dest_ext, dirs_exist_ok=True)
             copied_files.append("extlinux/")
 
-        # Also save a diagnostic report manifest inside the backup folder
         report = self.analyze_boot_directory(str(root))
         manifest_path = backup_folder / "diagnostic_manifest.json"
         with manifest_path.open("w", encoding="utf-8") as fh:

@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "families": {
+    "original_r36s": {
+      "display_name": "R36S / R35S Original",
+      "short_label": "R36S Original",
+      "allow_rk3326_os": true,
+      "incompatible_reason": "Voltado para outras revisões de placa — pode causar tela preta ou controles invertidos no R36S Original.",
+      "quirks": ["multi_panel_0_to_4", "rk817_pmic"]
+    },
+    "r36_variants": {
+      "display_name": "Derivados RK3326 (R36H / R36XX / R36S Plus)",
+      "short_label": "R36H / R36XX / Plus",
+      "allow_rk3326_os": true,
+      "incompatible_reason": "Não configurado para o layout de tela/botões deste derivado (R36H horizontal, R36XX Wi-Fi ou R36S Plus 720x720).",
+      "quirks": ["variant_specific_dtb_required"]
+    },
+    "clone_k36": {
+      "display_name": "Clone R36S / K36 (Type 1 & Type 2)",
+      "short_label": "Clone · K36",
+      "allow_rk3326_os": true,
+      "incompatible_reason": "Feito para R36S Original — causa tela preta ou áudio/controles quebrados em clones K36.",
+      "quirks": ["mmcblk1_possible", "amplifier_variant", "rk817_or_rk809"]
+    },
+    "soysauce_y3506": {
+      "display_name": "SoySauce R36S (PCB Y3506)",
+      "short_label": "SoySauce · Y3506",
+      "allow_rk3326_os": true,
+      "incompatible_reason": "Não possui perfil GPIO/áudio/tela dedicado para placas SoySauce (Y3506).",
+      "quirks": ["y3506_gpio_layout", "dedicated_soysauce_dtb"]
+    },
+    "clone_g80c": {
+      "display_name": "Clone G80C / G80CA / G80D",
+      "short_label": "Clone · G80C/CA",
+      "allow_rk3326_os": true,
+      "incompatible_reason": "Não possui perfil de painel (Painel 8/9) verificado para placas G80C/G80CA/G80D.",
+      "quirks": ["panel_8_vs_9_trap", "g80d_experimental"]
+    },
+    "incompatible_fake": {
+      "display_name": "Falsificação Não-RK3326 (Allwinner / GB350 / S905)",
+      "short_label": "Incompatível (Não-RK3326)",
+      "allow_rk3326_os": false,
+      "incompatible_reason": "Chip não-RK3326 detectado — nenhuma imagem ArkOS/dArkOS/ROCKNIX/AmberELEC é compatível.",
+      "quirks": ["block_rk3326_flash"]
+    }
+  }
+}

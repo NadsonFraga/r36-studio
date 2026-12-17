@@ -1,18 +1,16 @@
 {
-  "schema_version": "1.0",
-  "description": "Base comunitária de identificação de DTB (Device Tree Blob) para consoles portáteis R36S originais e clones (K36 / RK3326-EVB).",
+  "schema_version": "2.0",
+  "description": "Base comunitária modular de identificação de DTB (Device Tree Blob) para consoles RK3326 (R36S originais, derivados R36H/XX/Plus, SoySauce Y3506, clones K36 e G80C/G80CA).",
   "known_hashes": [
     {
       "md5": "6c18b1e9fc295ce2d4dbd824f99ed795",
       "sha256": "3090b1efb4e3866fcd091556a1f4bb1ca784e00dbe88d1b2b2da0546c1f36a1f",
       "filename": "rf3536k3ka.dtb",
       "hardware_family": "clone_k36",
-      "classification": "Clone (K36 / R36S-V20)",
+      "classification": "Clone (K36 / Type 1)",
       "panel_name": "Painel K36 Original / Clone Tipo 1",
       "confidence": "verified",
-      "notes": "DTB de fábrica de clone EmuELEC (107.328 bytes). O ArkOS padrão causa tela preta; use ArkOS4Clone ou ArkOS-K36.",
-      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
-      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+      "notes": "DTB de fábrica de clone EmuELEC (107.328 bytes). O ArkOS padrão causa tela preta; use ArkOS4Clone / dArkOS4Clone."
     },
     {
       "md5": "ba50c59322aa193ed5bc5a3097bcc236",
@@ -21,9 +19,7 @@
       "classification": "Clone (K36 / Placa EmuELEC)",
       "panel_name": "Clone Tipo 1 / Variante K36",
       "confidence": "verified",
-      "notes": "Lote comum de fábrica do arquivo rf3536k3ka.dtb encontrado em clones com EmuELEC.",
-      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
-      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+      "notes": "Lote comum de fábrica do arquivo rf3536k3ka.dtb encontrado em clones com EmuELEC."
     },
     {
       "md5": "a7b1d182703b293ad7637d91d048df51",
@@ -32,54 +28,194 @@
       "classification": "Clone (K36 / Placa EmuELEC)",
       "panel_name": "Clone Tipo 1 / Variante K36 B",
       "confidence": "verified",
-      "notes": "Revisão alternativa de fábrica do arquivo rf3536k3ka.dtb.",
-      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
-      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+      "notes": "Revisão alternativa de fábrica do arquivo rf3536k3ka.dtb."
+    }
+  ],
+  "panel_init_signatures": [
+    {
+      "panel_init_md5": "abc2538808d7e95a48c3d81b47661282",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 · Type 1)",
+      "panel_name": "Clone Type 1 · Painel 1 (FDT panel-init-sequence verificado)",
+      "notes": "Assinatura FDT de 370 bytes do painel Clone Type 1 Panel 1 (confirmada em EmuELEC stock e dArkOS4Clone)."
     }
   ],
   "filename_heuristics": [
     {
+      "pattern": "rk3326-r36s-type1-panel*.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 · Type 1)",
+      "panel_hint": "Clone Type 1 (ArkOS4Clone / dArkOS4Clone)"
+    },
+    {
+      "pattern": "rk3326-r36s-type2-panel*.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36 · Type 2)",
+      "panel_hint": "Clone Type 2 (ArkOS4Clone / dArkOS4Clone)"
+    },
+    {
+      "pattern": "rk3326-k36*.dtb",
+      "hardware_family": "clone_k36",
+      "classification": "Clone (K36)",
+      "panel_hint": "Painel K36"
+    },
+    {
+      "pattern": "*soysauce*.dtb",
+      "hardware_family": "soysauce_y3506",
+      "classification": "SoySauce R36S (Y3506)",
+      "panel_hint": "Painel SoySauce (Y3506)"
+    },
+    {
+      "pattern": "rk3326-r36s-sauce-*.dtb",
+      "hardware_family": "soysauce_y3506",
+      "classification": "SoySauce R36S (Y3506)",
+      "panel_hint": "Painel SoySauce (ArkOS4Clone)"
+    },
+    {
+      "pattern": "*y3506*.dtb",
+      "hardware_family": "soysauce_y3506",
+      "classification": "SoySauce R36S (Y3506)",
+      "panel_hint": "Painel SoySauce Y3506"
+    },
+    {
+      "pattern": "*g80ca*.dtb",
+      "hardware_family": "clone_g80c",
+      "classification": "Clone G80CA",
+      "panel_hint": "Painel G80CA (Painel 8/9)"
+    },
+    {
+      "pattern": "*g80c*.dtb",
+      "hardware_family": "clone_g80c",
+      "classification": "Clone G80C",
+      "panel_hint": "Painel G80C (Painel 8/9)"
+    },
+    {
+      "pattern": "*g80d*.dtb",
+      "hardware_family": "clone_g80c",
+      "classification": "Clone G80D (Experimental)",
+      "panel_hint": "Painel G80D"
+    },
+    {
+      "pattern": "rk3326-r36h*.dtb",
+      "hardware_family": "r36_variants",
+      "classification": "R36H (Horizontal RK3326)",
+      "panel_hint": "Painel R36H Horizontal"
+    },
+    {
+      "pattern": "rk3326-r36xx*.dtb",
+      "hardware_family": "r36_variants",
+      "classification": "R36XX (RK3326 com Wi-Fi)",
+      "panel_hint": "Painel R36XX"
+    },
+    {
+      "pattern": "rk3326-r36splus*.dtb",
+      "hardware_family": "r36_variants",
+      "classification": "R36S Plus (Tela 1:1 720x720)",
+      "panel_hint": "Painel R36S Plus 720x720"
+    },
+    {
+      "pattern": "rf3536k4ka.dtb",
+      "ambiguous_candidates": ["clone_k36", "clone_g80c"],
+      "classification": "DTB Ambíguo (rf3536k4ka.dtb — K36 ou G80C/G80CA)",
+      "panel_hint": "Nome usado por clones K36 e G80C/G80CA — requer hash MD5 ou FDT panel-init-sequence"
+    },
+    {
       "pattern": "rf3536k3ka.dtb",
       "hardware_family": "clone_k36",
       "classification": "Clone (K36 / Placa EmuELEC)",
-      "panel_hint": "Variante K36 / Clone (MD5 exato ainda não cadastrado)",
-      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
-      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+      "panel_hint": "Variante K36 / Clone (MD5 exato ainda não cadastrado)"
     },
     {
       "pattern": "rk3326-evb-lp3-v12-linux.dtb",
-      "hardware_family": "clone_k36",
-      "classification": "Clone (RK3326-EVB / K36)",
-      "panel_hint": "Painel Clone RK3326 EVB",
-      "compatible_os": ["arkos4clone", "arkos_k36", "emuelec_clone", "rocknix_clone"],
-      "incompatible_os": ["arkos_official", "arkos_aeolusux", "amberelec"]
+      "ambiguous_candidates": ["clone_k36", "clone_g80c", "soysauce_y3506"],
+      "classification": "DTB Ambíguo (RK3326-EVB — K36 / G80C / SoySauce)",
+      "panel_hint": "Nome genérico Rockchip EVB — requer MD5 ou FDT"
     },
     {
       "pattern": "rk3326-r35s-linux.dtb",
       "hardware_family": "original_r36s",
       "classification": "R36S / R35S Original",
-      "panel_hint": "Painel R36S Padrão (Original / Painel 1 a 4)",
-      "compatible_os": ["arkos_aeolusux", "arkos_official", "rocknix_official", "amberelec"],
-      "incompatible_os": ["emuelec_clone"]
+      "panel_hint": "Painel R36S Padrão (Original / Painel 0 a 4)"
     },
     {
-      "pattern": "gameconsole-r36s.dtb",
+      "pattern": "gameconsole-r36s*.dtb",
       "hardware_family": "original_r36s",
       "classification": "R36S Original (Revisão GameConsole)",
-      "panel_hint": "Painel 4 / Revisão Nova de Tela",
-      "compatible_os": ["arkos_aeolusux", "arkos_official", "rocknix_official", "amberelec"],
-      "incompatible_os": ["emuelec_clone"]
+      "panel_hint": "Painel 4 / Revisão GameConsole"
     },
     {
       "pattern": "rg351mp-kernel.dtb",
-      "hardware_family": "original_r36s",
-      "classification": "R36S Original (Kernel DTB ArkOS)",
-      "panel_hint": "DTB Multi-Painel do ArkOS",
-      "compatible_os": ["arkos_aeolusux", "arkos_official", "rocknix_official", "amberelec"],
-      "incompatible_os": ["emuelec_clone"]
+      "ambiguous_candidates": ["original_r36s", "r36_variants"],
+      "classification": "DTB Compartilhado (RG351MP / R36S / R36H)",
+      "panel_hint": "DTB multi-placa ArkOS/AmberELEC — confirme modelo"
     }
   ],
   "binary_string_heuristics": [
+    {
+      "needle": "allwinner",
+      "hardware_family": "incompatible_fake",
+      "label": "Allwinner · Incompatível (Não-RK3326)"
+    },
+    {
+      "needle": "sun8i",
+      "hardware_family": "incompatible_fake",
+      "label": "Allwinner sun8i · Incompatível (Não-RK3326)"
+    },
+    {
+      "needle": "gb350",
+      "hardware_family": "incompatible_fake",
+      "label": "Chip GB350 · Incompatível (Não-RK3326)"
+    },
+    {
+      "needle": "amlogic",
+      "hardware_family": "incompatible_fake",
+      "label": "Amlogic · Incompatível (Não-RK3326)"
+    },
+    {
+      "needle": "rk3128",
+      "hardware_family": "incompatible_fake",
+      "label": "Rockchip RK3128 · Incompatível (Não-RK3326)"
+    },
+    {
+      "needle": "y3506",
+      "hardware_family": "soysauce_y3506",
+      "label": "SoySauce · PCB Y3506"
+    },
+    {
+      "needle": "soysauce",
+      "hardware_family": "soysauce_y3506",
+      "label": "SoySauce R36S"
+    },
+    {
+      "needle": "g80ca",
+      "hardware_family": "clone_g80c",
+      "label": "Clone G80CA-MB"
+    },
+    {
+      "needle": "g80c",
+      "hardware_family": "clone_g80c",
+      "label": "Clone G80C-MB"
+    },
+    {
+      "needle": "g80d",
+      "hardware_family": "clone_g80c",
+      "label": "Clone G80D-MB"
+    },
+    {
+      "needle": "r36splus",
+      "hardware_family": "r36_variants",
+      "label": "R36S Plus"
+    },
+    {
+      "needle": "r36xx",
+      "hardware_family": "r36_variants",
+      "label": "R36XX"
+    },
+    {
+      "needle": "r36h",
+      "hardware_family": "r36_variants",
+      "label": "R36H"
+    },
     {
       "needle": "rk3326-evb-lp3-v12",
       "hardware_family": "clone_k36",
@@ -104,21 +240,6 @@
       "needle": "anbernic,rg351mp",
       "hardware_family": "original_r36s",
       "label": "RG351MP · R36S Original"
-    },
-    {
-      "needle": "y3506",
-      "hardware_family": "clone_k36",
-      "label": "Soy Sauce · Y3506"
-    },
-    {
-      "needle": "g80c",
-      "hardware_family": "clone_k36",
-      "label": "Clone G80C · K36"
-    },
-    {
-      "needle": "allwinner",
-      "hardware_family": "incompatible_fake",
-      "label": "Allwinner · Incompatível"
     }
   ],
   "panel_driver_tokens": [

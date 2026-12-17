@@ -21,18 +21,36 @@ class DriveInfo(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+HardwareFamilyLiteral = Literal[
+    "original_r36s",
+    "r36_variants",
+    "clone_k36",
+    "soysauce_y3506",
+    "clone_g80c",
+    "incompatible_fake",
+    "ambiguous",
+    "unknown",
+]
+
+
 class DtbFileReport(BaseModel):
     filename: str
     path: str
     size_bytes: int
     md5: str
     sha256: str
-    match_type: Literal["exact_md5", "heuristic", "unknown"] = "unknown"
-    hardware_family: Literal["original_r36s", "clone_k36", "incompatible_fake", "unknown"] = "unknown"
+    match_type: Literal["exact_md5", "fdt_panel_hash", "heuristic", "ambiguous", "unknown"] = "unknown"
+    hardware_family: HardwareFamilyLiteral = "unknown"
+    candidate_families: list[str] = Field(default_factory=list)
     classification: str = "Unknown Hardware"
     panel_name: str = "Unidentified Panel"
     detected_strings: list[str] = Field(default_factory=list)
     panel_drivers: list[str] = Field(default_factory=list)
+    panel_init_md5: str = ""
+    fdt_compatible: list[str] = Field(default_factory=list)
+    fdt_model: str = ""
+    pmic: str = ""
+    is_active_boot_dtb: bool = True
     notes: str = ""
     pr_snippet: dict = Field(default_factory=dict)
 
@@ -49,11 +67,17 @@ class OsCompatibilityItem(BaseModel):
 
 class HardwareDiagnosticReport(BaseModel):
     boot_path: str
-    hardware_family: Literal["original_r36s", "clone_k36", "incompatible_fake", "unknown"] = "unknown"
+    hardware_family: HardwareFamilyLiteral = "unknown"
+    candidate_families: list[str] = Field(default_factory=list)
     classification: str = "No boot partition analyzed"
     panel_summary: str = "Unknown"
     installed_os: str = ""
+    detected_os_family: str = "unknown"
     confidence: Literal["high", "medium", "low"] = "low"
+    confidence_level: Literal["verified", "probable", "ambiguous", "unknown"] = "unknown"
+    evidence_source: str = "no_dtb"
+    destructive_actions_allowed: bool = False
+    builtin_selectors: list[str] = Field(default_factory=list)
     partition_hints: list[str] = Field(default_factory=list)
     dtb_files: list[DtbFileReport] = Field(default_factory=list)
     compatibility_matrix: list[OsCompatibilityItem] = Field(default_factory=list)

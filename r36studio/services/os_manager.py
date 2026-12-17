@@ -147,8 +147,19 @@ class OsManagerService:
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         self.cache_path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
 
+    def _load_hardware_families(self) -> dict[str, Any]:
+        hw_path = self.database_dir / "hardware_families.json"
+        if not hw_path.is_file():
+            return {}
+        try:
+            return json.loads(hw_path.read_text(encoding="utf-8")).get("families", {})
+        except Exception:
+            return {}
+
     def get_catalog(self, hardware_family: str = "unknown") -> dict[str, Any]:
         builtin = self._load_builtin_catalog()
+        hw_families = self._load_hardware_families()
+        fam_meta = hw_families.get(hardware_family) or {}
         custom_repos = load_config().get("custom_os_repos", [])
 
         compatible: list[dict[str, Any]] = []
@@ -165,27 +176,43 @@ class OsManagerService:
         for item in all_entries:
             targets = item.get("target_hardware") or ["original_r36s", "clone_k36"]
             raw_status = item.get("status", "")
+            maint = item.get("maintenance_status", "active")
             is_custom = bool(item.get("is_custom", False))
 
-            if hardware_family == "unknown" or "universal" in targets:
-                status = "recommended" if raw_status.startswith("recommended") else "compatible"
-                reason = "Verifique seu DTB antes de gravar." if hardware_family == "unknown" else "Compatível com placas originais e clones."
-                enriched = {**item, "compat_status": status, "reason": reason}
-                compatible.append(enriched)
-            elif hardware_family in targets:
-                status = "recommended" if raw_status.startswith("recommended") else "compatible"
+            if hardware_family == "incompatible_fake":
+                reason = fam_meta.get(
+                    "incompatible_reason",
+                    "Chip não-RK3326 detectado — nenhuma imagem ArkOS/dArkOS/ROCKNIX/AmberELEC é compatível.",
+                )
+                enriched = {**item, "compat_status": "incompatible", "reason": reason}
+                incompatible.append(enriched)
+            elif hardware_family in {"unknown", "ambiguous"} or "universal" in targets:
+                status = (
+                    "caution"
+                    if hardware_family in {"unknown", "ambiguous"}
+                    else ("recommended" if raw_status.startswith("recommended") and maint == "active" else "compatible")
+                )
                 reason = (
-                    "Recomendado para sua placa."
-                    if status == "recommended"
-                    else "Compatível com sua placa detectada."
+                    "Hardware não confirmado ou ambíguo — verifique seu DTB antes de gravar."
+                    if hardware_family in {"unknown", "ambiguous"}
+                    else "Compatível com placas originais e clones."
                 )
                 enriched = {**item, "compat_status": status, "reason": reason}
                 compatible.append(enriched)
+            elif hardware_family in targets:
+                status = "recommended" if (raw_status.startswith("recommended") and maint == "active") else "compatible"
+                if maint in {"archived", "legacy"}:
+                    reason = "Compatível com sua placa, mas arquivado/legado — prefira opções ativas."
+                elif status == "recommended":
+                    reason = f"Recomendado para {fam_meta.get('short_label') or hardware_family}."
+                else:
+                    reason = f"Compatível com {fam_meta.get('short_label') or hardware_family}."
+                enriched = {**item, "compat_status": status, "reason": reason}
+                compatible.append(enriched)
             else:
-                reason = (
-                    "Feito para R36S Original — causa tela preta em clones K36."
-                    if hardware_family == "clone_k36"
-                    else "Feito para clones K36 — não recomendado para R36S Original."
+                reason = fam_meta.get(
+                    "incompatible_reason",
+                    "Não compatível com a família de placa detectada.",
                 )
                 enriched = {**item, "compat_status": "incompatible", "reason": reason}
                 incompatible.append(enriched)
@@ -193,7 +220,12 @@ class OsManagerService:
             if is_custom:
                 community_custom.append(enriched)
 
-        compatible.sort(key=lambda x: (0 if x.get("compat_status") == "recommended" else 1, x.get("name", "").lower()))
+        compatible.sort(
+            key=lambda x: (
+                0 if x.get("compat_status") == "recommended" else (2 if x.get("maintenance_status") in {"archived", "legacy", "stock"} else 1),
+                x.get("name", "").lower(),
+            )
+        )
 
         return {
             "hardware_family": hardware_family,
