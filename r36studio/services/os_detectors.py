@@ -137,13 +137,18 @@ def detect_boot_os(boot_root: Path, volume_label: str = "", hardware_family: str
             "builtin_selectors": selectors,
         }
 
-    # 3. ArkOS4Clone / ArkOS family
+    # 3. ArkOS4Clone / dArkOS4Clone shared BOOT (fail-closed!)
+    # Verified on real hardware: lcdyk0517/arkos4clone ships the EXACT SAME BOOT partition files
+    # (boot.ini, firstboot.sh, dtb_selector_win32.exe, consoles/) for BOTH ArkOS4Clone (ext4) and
+    # dArkOS4Clone (BTRFS) — its own firstboot.sh checks /usr/share/plymouth/themes/text.plymouth
+    # on Partition 2 to distinguish them. Without reading Partition 2, os_family MUST stay "unknown"
+    # so the Phase 1A dual fail-safe never permits restoring ArkOS boot/dtb onto dArkOS4Clone.
     if has_dtb_selector_exe or (boot_root / "consoles").is_dir():
         return {
             "os_id": "arkos4clone",
-            "os_family": "arkos",
-            "display_name": "ArkOS4Clone",
-            "expected_linux_fs": "ext4",
+            "os_family": "unknown",
+            "display_name": "ArkOS4Clone / dArkOS4Clone",
+            "expected_linux_fs": "ext4_or_btrfs",
             "builtin_selectors": selectors,
         }
 

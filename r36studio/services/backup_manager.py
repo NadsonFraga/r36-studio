@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -16,6 +18,19 @@ from typing import Any, Optional
 from r36studio.paths import get_backups_dir
 from r36studio.services.drive_detector import get_volume_identity
 from r36studio.services.dtb_analyzer import DtbAnalyzer
+from r36studio.services.io_resilience import (
+    MovingAverageSpeed,
+    TMP_SUFFIX,
+    atomic_replace_with_retry,
+    atomic_write_bytes,
+    check_free_space,
+    cleanup_orphan_tmp_files,
+    ensure_parent_dir_safe,
+    fsync_file_with_retry,
+    is_disk_full_error,
+    make_tmp_path,
+)
+from r36studio.services.os_detectors import detect_boot_os
 from r36studio.services.profile_manager import ProfileManager
 from r36studio.services.rom_library import RomLibraryService
 
@@ -37,7 +52,15 @@ VIDEO_EXTS = {".mp4", ".avi", ".mkv", ".webm", ".mov"}
 DTB_BOOT_NAMES = {"boot.ini", "extlinux.conf", "config.ini", "uenv.txt"}
 
 MANIFEST_FILENAME = "r36studio_backup.json"
+CHECKPOINT_FILENAME = ".r36studio_restore_checkpoint.json"
 UNTRUSTED_HW_STATES = {"", "unknown", "ambiguous"}
+
+COPY_BUFFER_BYTES = 1 * 1024 * 1024  # 1 MiB (benchmarked optimal on exFAT/USB SD cards)
+RESTORE_SPACE_MARGIN_BYTES = 64 * 1024 * 1024  # Mandatory +64 MiB free-space safety margin
+CHECKPOINT_BATCH_FILES = 64
+CHECKPOINT_BATCH_BYTES = 32 * 1024 * 1024
+CHECKPOINT_SINGLE_LARGE_BYTES = 16 * 1024 * 1024
+MAX_RECORDED_FAILED_FILES = 200
 
 
 def is_save_file(rel_posix_path: str, filename: str, console_id: str = "") -> bool:
@@ -61,6 +84,10 @@ class MediaMismatchError(RuntimeError):
     """Raised when the mounted SD card changed between inspection and write/restore execution."""
 
 
+class BackupCancelledError(RuntimeError):
+    """Raised when the user cancels an active backup or restore job."""
+
+
 def detect_os_family(
     os_version: str = "",
     profile_id: str = "",
@@ -68,53 +95,39 @@ def detect_os_family(
 ) -> str:
     """Identify canonical OS family (darkos, arkos, rocknix, pan4elec, amberelec, emuelec, or unknown).
 
-    Never guesses ArkOS vs dArkOS solely from profile_id='arkos' or a generic boot.ini,
-    keeping fail-safe protection intact when the exact OS is unknown.
+    Never guesses ArkOS vs dArkOS solely from profile_id='arkos', a generic boot.ini, or the shared
+    ArkOS4Clone/dArkOS4Clone BOOT partition without Partition 2 confirmation (fail-closed).
     """
     ver = (os_version or "").strip().lower()
     if ver:
-        if "darkos" in ver:
+        has_darkos = bool(re.search(r"\bdarkos", ver))
+        has_arkos = bool(re.search(r"\barkos", ver))
+        # Explicitly ambiguous string like "ArkOS4Clone / dArkOS4Clone" MUST fail closed
+        if has_darkos and has_arkos:
+            pass
+        elif has_darkos:
             return "darkos"
-        if "arkos" in ver:
+        elif has_arkos:
             return "arkos"
-        if "rocknix" in ver:
+        elif "rocknix" in ver:
             return "rocknix"
-        if "pan4elec" in ver or "p4elec" in ver:
+        elif "pan4elec" in ver or "p4elec" in ver:
             return "pan4elec"
-        if "amberelec" in ver:
+        elif "amberelec" in ver:
             return "amberelec"
-        if "emuelec" in ver:
+        elif "emuelec" in ver:
             return "emuelec"
 
     if boot_root:
         bdir = Path(boot_root)
         if bdir.is_dir():
-            for rel in ("extlinux/extlinux.conf", "boot.ini"):
-                cfg = bdir / rel
-                if cfg.is_file():
-                    try:
-                        txt = cfg.read_text(encoding="utf-8", errors="ignore").lower()
-                        if "darkos" in txt:
-                            return "darkos"
-                        if "rocknix" in txt:
-                            return "rocknix"
-                        if "pan4elec" in txt or "p4elec" in txt:
-                            return "pan4elec"
-                        if "amberelec" in txt:
-                            return "amberelec"
-                        if "emuelec" in txt:
-                            return "emuelec"
-                        if "arkos" in txt:
-                            return "arkos"
-                    except OSError:
-                        pass
-            if (bdir / "KERNEL").is_file() and (bdir / "SYSTEM").is_file():
-                if (bdir / "ee_version").exists() or any(bdir.glob("*emuelec*")):
-                    return "emuelec"
-                if any("rocknix" in p.name.lower() for p in bdir.iterdir() if p.is_file()):
-                    return "rocknix"
-                if any("amberelec" in p.name.lower() for p in bdir.iterdir() if p.is_file()):
-                    return "amberelec"
+            boot_info = detect_boot_os(bdir)
+            fam = str(boot_info.get("os_family") or "unknown").strip().lower()
+            if fam and fam != "unknown":
+                return fam
+            # If BOOT looks like a shared ArkOS4Clone / dArkOS4Clone selector partition, stay fail-closed
+            if boot_info.get("os_id") == "arkos4clone":
+                return "unknown"
 
     pid = (profile_id or "").strip().lower()
     if pid == "rocknix":
@@ -232,6 +245,7 @@ class BackupManagerService:
         self.profile_manager = profile_manager
         self.rom_library = rom_library
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._cancel_events: dict[str, threading.Event] = {}
         self._jobs_lock = threading.Lock()
 
     def _resolve_profile_and_base(
@@ -381,12 +395,24 @@ class BackupManagerService:
         jobs.sort(key=lambda j: j.get("created_at", 0), reverse=True)
         return jobs[:10]
 
+    def cancel_job(self, job_id: str) -> bool:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            ev = self._cancel_events.get(job_id)
+            if not job or job.get("status") != "running" or ev is None:
+                return False
+            ev.set()
+            job["stage"] = "cancelling"
+            job["updated_at"] = time.time()
+            return True
+
     def dismiss_job(self, job_id: str) -> bool:
         with self._jobs_lock:
             job = self._jobs.get(job_id)
             if not job or job.get("status") == "running":
                 return False
             del self._jobs[job_id]
+            self._cancel_events.pop(job_id, None)
             return True
 
     def start_backup_job(
@@ -440,8 +466,10 @@ class BackupManagerService:
             "created_at": now,
             "updated_at": now,
         }
+        cancel_event = threading.Event()
         with self._jobs_lock:
             self._jobs[job_id] = job
+            self._cancel_events[job_id] = cancel_event
 
         thread = threading.Thread(
             target=self._run_backup_job,
@@ -458,6 +486,7 @@ class BackupManagerService:
                 include_videos,
                 eff_hw,
                 os_version,
+                cancel_event,
             ),
             daemon=True,
         )
@@ -478,7 +507,9 @@ class BackupManagerService:
         include_videos: bool,
         hardware_class: str,
         os_version: str,
+        cancel_event: Optional[threading.Event] = None,
     ) -> None:
+        ev = cancel_event or threading.Event()
         try:
             profile, rom_base = self._resolve_profile_and_base(rom_root, profile_id)
             boot_dir = Path(boot_root) if boot_root and Path(boot_root).is_dir() else None
@@ -601,6 +632,7 @@ class BackupManagerService:
             src_os_family = detect_os_family(os_version, profile["id"], boot_root)
             manifest = {
                 "schema_version": 2,
+                "complete": True,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
                 "source_profile_id": profile["id"],
                 "source_profile_name": profile["name"],
@@ -643,7 +675,9 @@ class BackupManagerService:
 
             bytes_done = 0
             files_done = 0
+            speed_meter = MovingAverageSpeed(window_seconds=5.0)
             t_start = time.monotonic()
+            speed_meter.record(0, t_start)
             last_emit = 0.0
 
             def _emit(force: bool = False) -> None:
@@ -652,8 +686,10 @@ class BackupManagerService:
                 if not force and (now - last_emit) < 0.2:
                     return
                 last_emit = now
-                elapsed = max(0.05, now - t_start)
-                speed = bytes_done / elapsed
+                speed = speed_meter.record(bytes_done, now)
+                if speed <= 0:
+                    elapsed = max(0.05, now - t_start)
+                    speed = int(bytes_done / elapsed)
                 rem = max(0, total_bytes - bytes_done)
                 eta = (rem / speed) if speed > 1024 and total_bytes > 0 else None
                 pct = int((bytes_done / total_bytes) * 100) if total_bytes > 0 else int((files_done / max(total_files, 1)) * 100)
@@ -671,14 +707,16 @@ class BackupManagerService:
                 part_zip = output_path.with_suffix(".zip.part")
                 try:
                     with zipfile.ZipFile(part_zip, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
-                        zf.writestr(MANIFEST_FILENAME, manifest_bytes)
-                        zf.writestr("RESTORE_GUIDE.md", guide_bytes)
                         for src_fp, arc_rel in plan:
+                            if ev.is_set():
+                                raise BackupCancelledError("Backup cancelado pelo usuário.")
                             if not src_fp.is_file():
                                 continue
                             with src_fp.open("rb") as src_h, zf.open(arc_rel, "w", force_zip64=True) as dst_h:
                                 while True:
-                                    chunk = src_h.read(256 * 1024)
+                                    if ev.is_set():
+                                        raise BackupCancelledError("Backup cancelado pelo usuário.")
+                                    chunk = src_h.read(COPY_BUFFER_BYTES)
                                     if not chunk:
                                         break
                                     dst_h.write(chunk)
@@ -686,29 +724,43 @@ class BackupManagerService:
                                     _emit(False)
                             files_done += 1
                             _emit(False)
-                    os.replace(part_zip, output_path)
+                        zf.writestr("RESTORE_GUIDE.md", guide_bytes)
+                        zf.writestr(MANIFEST_FILENAME, manifest_bytes)
+                    atomic_replace_with_retry(part_zip, output_path)
                 except Exception:
                     part_zip.unlink(missing_ok=True)
                     raise
             else:
                 output_path.mkdir(parents=True, exist_ok=True)
-                (output_path / MANIFEST_FILENAME).write_bytes(manifest_bytes)
-                (output_path / "RESTORE_GUIDE.md").write_bytes(guide_bytes)
+                made_dirs: set[Path] = {output_path}
                 for src_fp, arc_rel in plan:
+                    if ev.is_set():
+                        raise BackupCancelledError("Backup cancelado pelo usuário.")
                     if not src_fp.is_file():
                         continue
                     dst_fp = output_path / arc_rel
-                    dst_fp.parent.mkdir(parents=True, exist_ok=True)
-                    with src_fp.open("rb") as src_h, dst_fp.open("wb") as dst_h:
-                        while True:
-                            chunk = src_h.read(256 * 1024)
-                            if not chunk:
-                                break
-                            dst_h.write(chunk)
-                            bytes_done += len(chunk)
-                            _emit(False)
+                    ensure_parent_dir_safe(dst_fp, made_dirs, base_root=output_path)
+                    tmp_fp = make_tmp_path(dst_fp)
+                    try:
+                        with src_fp.open("rb") as src_h, tmp_fp.open("wb") as dst_h:
+                            while True:
+                                if ev.is_set():
+                                    raise BackupCancelledError("Backup cancelado pelo usuário.")
+                                chunk = src_h.read(COPY_BUFFER_BYTES)
+                                if not chunk:
+                                    break
+                                dst_h.write(chunk)
+                                bytes_done += len(chunk)
+                                _emit(False)
+                        atomic_replace_with_retry(tmp_fp, dst_fp)
+                    except Exception:
+                        tmp_fp.unlink(missing_ok=True)
+                        raise
                     files_done += 1
                     _emit(False)
+                # Write manifest LAST (atomically + fsync) so interrupted folder backups are clearly incomplete
+                atomic_write_bytes(output_path / "RESTORE_GUIDE.md", guide_bytes, do_fsync=False)
+                atomic_write_bytes(output_path / MANIFEST_FILENAME, manifest_bytes, do_fsync=True)
 
             _emit(True)
             self._update_job(
@@ -716,6 +768,15 @@ class BackupManagerService:
                 status="completed",
                 stage="done",
                 percent=100,
+                speed_bps=0,
+                eta_seconds=None,
+            )
+        except BackupCancelledError:
+            self._update_job(
+                job_id,
+                status="cancelled",
+                stage="cancelled",
+                error="",
                 speed_bps=0,
                 eta_seconds=None,
             )
@@ -859,10 +920,22 @@ class BackupManagerService:
             boot_sub = str(src / "boot") if (not is_zip and (src / "boot").is_dir()) else None
             src_os_family = detect_os_family(src_os_version, src_profile_id, boot_sub)
 
+        incomplete_backup = False
+        if manifest is not None and manifest.get("complete") is False:
+            incomplete_backup = True
+        elif not is_zip and manifest is None:
+            has_r36_layout = (src / "roms").is_dir() or (src / "RESTORE_GUIDE.md").is_file() or any(
+                (src / top).is_dir() for top in ("dtb", "boot", "bios", "saves", "ports", "themes")
+            )
+            has_orphan_tmp = any(p.name.endswith(TMP_SUFFIX) for p in src.rglob(f"*{TMP_SUFFIX}"))
+            if has_r36_layout or has_orphan_tmp:
+                incomplete_backup = True
+
         return {
             "source_path": str(src),
             "format": "zip" if is_zip else "folder",
             "has_manifest": manifest is not None,
+            "incomplete_backup": incomplete_backup,
             "created_at": manifest.get("created_at", "") if manifest else "",
             "source_os": (src_os_version or (manifest.get("source_profile_name") if manifest else "") or ""),
             "source_os_family": src_os_family,
@@ -946,6 +1019,7 @@ class BackupManagerService:
         allow_hardware_mismatch: bool = False,
         expected_rom_media_token: str = "",
         expected_boot_media_token: str = "",
+        resume: bool = True,
     ) -> dict[str, Any]:
         info = self.inspect_backup_source(source_path)
         selected_modules = [m.lower() for m in (modules or [])]
@@ -1028,12 +1102,18 @@ class BackupManagerService:
             "speed_bps": 0,
             "eta_seconds": None,
             "output_path": rom_root or boot_root or "",
+            "skipped_resumed_count": 0,
+            "failed_count": 0,
+            "failed_files": [],
+            "warning": "",
             "error": "",
             "created_at": now,
             "updated_at": now,
         }
+        cancel_event = threading.Event()
         with self._jobs_lock:
             self._jobs[job_id] = job
+            self._cancel_events[job_id] = cancel_event
 
         initial_rom_token = (
             expected_rom_media_token.strip()
@@ -1056,6 +1136,8 @@ class BackupManagerService:
                 selected_consoles,
                 initial_rom_token,
                 initial_boot_token,
+                resume,
+                cancel_event,
             ),
             daemon=True,
         )
@@ -1073,7 +1155,39 @@ class BackupManagerService:
         selected_consoles: list[str],
         expected_rom_token: str = "",
         expected_boot_token: str = "",
+        resume: bool = True,
+        cancel_event: Optional[threading.Event] = None,
     ) -> None:
+        ev = cancel_event or threading.Event()
+        checkpoint_path: Optional[Path] = None
+        checkpoint_done: dict[str, int] = {}
+        pending_batch: list[tuple[str, Path, int]] = []
+        pending_batch_bytes = 0
+        restore_signature = ""
+
+        def _flush_checkpoint_batch() -> None:
+            nonlocal pending_batch_bytes
+            if not pending_batch:
+                return
+            committed_any = False
+            for rk, dp, sz in pending_batch:
+                if fsync_file_with_retry(dp):
+                    checkpoint_done[rk] = sz
+                    committed_any = True
+            pending_batch.clear()
+            pending_batch_bytes = 0
+            if checkpoint_path is not None and committed_any:
+                payload = json.dumps(
+                    {
+                        "version": 1,
+                        "signature": restore_signature,
+                        "updated_at": time.time(),
+                        "done": checkpoint_done,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                atomic_write_bytes(checkpoint_path, payload, do_fsync=True)
+
         try:
             profile, rom_base = self._resolve_profile_and_base(rom_root, profile_id)
             boot_dir = Path(boot_root) if boot_root and Path(boot_root).is_dir() else None
@@ -1107,7 +1221,7 @@ class BackupManagerService:
                             "Partição BOOT foi removida ou trocada durante a restauração! Operação interrompida."
                         )
 
-            def _map_dest(rel_parts: tuple[str, ...]) -> Optional[Path]:
+            def _map_dest(rel_parts: tuple[str, ...]) -> Optional[tuple[Path, str]]:
                 if not rel_parts:
                     return None
                 top = rel_parts[0].lower()
@@ -1117,126 +1231,325 @@ class BackupManagerService:
                 if top in {"dtb", "boot"} and top in selected_modules:
                     if not boot_dir:
                         return None
-                    return boot_dir / Path(*rest)
+                    return boot_dir / Path(*rest), "boot"
                 if not rom_base:
                     return None
                 if top == "bios" and "bios" in selected_modules:
-                    return rom_base / profile.get("bios_folder", "bios") / Path(*rest)
+                    return rom_base / profile.get("bios_folder", "bios") / Path(*rest), "rom"
                 if top == "ports" and "ports" in selected_modules:
-                    return rom_base / profile.get("ports_folder", "ports") / Path(*rest)
+                    return rom_base / profile.get("ports_folder", "ports") / Path(*rest), "rom"
                 if top == "themes" and "themes" in selected_modules:
                     if rest[0].lower() in {"themes", "bgm"}:
-                        return rom_base / Path(*rest)
-                    return rom_base / "themes" / Path(*rest)
+                        return rom_base / Path(*rest), "rom"
+                    return rom_base / "themes" / Path(*rest), "rom"
                 if top == "saves" and "saves" in selected_modules:
                     if rest[0].lower() == "savestates":
-                        return rom_base / Path(*rest)
+                        return rom_base / Path(*rest), "rom"
                     if rest[0].lower() == "consoles" and len(rest) >= 3:
                         cid = rest[1].lower()
                         target_folder = sys_folder_map.get(cid, cid)
-                        return rom_base / target_folder / Path(*rest[2:])
+                        return rom_base / target_folder / Path(*rest[2:]), "rom"
                     return None
                 if top == "roms" and len(rest) >= 2:
                     cid = rest[0].lower()
                     if cid in selected_consoles:
-                        # Cross-OS canonical ID -> target OS folder translation!
                         target_folder = sys_folder_map.get(cid, cid)
-                        return rom_base / target_folder / Path(*rest[1:])
+                        return rom_base / target_folder / Path(*rest[1:]), "rom"
                 if top in selected_consoles:
                     target_folder = sys_folder_map.get(top, top)
-                    return rom_base / target_folder / Path(*rest)
+                    return rom_base / target_folder / Path(*rest), "rom"
                 return None
 
             is_zip = src.is_file() and src.suffix.lower() == ".zip"
-            t_start = time.monotonic()
-            last_emit = 0.0
-            bytes_done = 0
-            files_done = 0
-            total_bytes = 0
-            total_files = 0
+            restore_signature = hashlib.sha256(
+                json.dumps(
+                    {
+                        "source": str(src.resolve()),
+                        "is_zip": is_zip,
+                        "modules": sorted(selected_modules),
+                        "consoles": sorted(selected_consoles),
+                    },
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()[:16]
 
-            def _emit(force: bool = False) -> None:
-                nonlocal last_emit
-                now = time.monotonic()
-                if not force and (now - last_emit) < 0.2:
-                    return
-                last_emit = now
-                elapsed = max(0.05, now - t_start)
-                speed = bytes_done / elapsed
-                rem = max(0, total_bytes - bytes_done)
-                eta = (rem / speed) if speed > 1024 and total_bytes > 0 else None
-                pct = int((bytes_done / total_bytes) * 100) if total_bytes > 0 else int((files_done / max(total_files, 1)) * 100)
-                self._update_job(
-                    job_id,
-                    files_done=files_done,
-                    files_total=total_files,
-                    bytes_done=bytes_done,
-                    bytes_total=total_bytes,
-                    percent=min(99, pct),
-                    speed_bps=int(speed),
-                    eta_seconds=int(eta) if eta is not None else None,
-                )
+            if rom_root and Path(rom_root).is_dir():
+                checkpoint_path = Path(rom_root) / CHECKPOINT_FILENAME
+            elif boot_dir is not None:
+                checkpoint_path = boot_dir / CHECKPOINT_FILENAME
 
-            if is_zip:
-                with zipfile.ZipFile(src, "r") as zf:
-                    entries: list[tuple[zipfile.ZipInfo, Path]] = []
-                    for info in zf.infolist():
+            if resume and checkpoint_path is not None and checkpoint_path.is_file():
+                try:
+                    cp_data = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                    if cp_data.get("signature") == restore_signature and isinstance(cp_data.get("done"), dict):
+                        checkpoint_done = {str(k): int(v) for k, v in cp_data["done"].items()}
+                except Exception:
+                    checkpoint_done = {}
+
+            # Plan entries uniformly for both ZIP and folder sources: (rel_key, src_item, dest_path, size_bytes, target_kind)
+            plan_entries: list[tuple[str, Any, Path, int, str]] = []
+            zf_handle: Optional[zipfile.ZipFile] = None
+            try:
+                if is_zip:
+                    zf_handle = zipfile.ZipFile(src, "r")
+                    for info in zf_handle.infolist():
                         if info.is_dir():
                             continue
-                        parts = tuple(p for p in Path(info.filename.replace("\\", "/")).parts if p not in {"", ".", "..", "/"})
-                        dest = _map_dest(parts)
-                        if dest:
-                            entries.append((info, dest))
-                    total_files = len(entries)
-                    total_bytes = sum(i.file_size for i, _ in entries)
-                    _emit(True)
-                    for info, dest in entries:
-                        _verify_media_in_flight(False)
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        with zf.open(info, "r") as sh, dest.open("wb") as dh:
-                            while True:
-                                chunk = sh.read(256 * 1024)
-                                if not chunk:
-                                    break
-                                dh.write(chunk)
-                                bytes_done += len(chunk)
-                                _emit(False)
-                        files_done += 1
-                        _emit(False)
-            else:
-                file_entries: list[tuple[Path, Path]] = []
-                for root, _dirs, files in os.walk(src):
-                    for fname in files:
-                        fp = Path(root) / fname
-                        parts = tuple(p for p in fp.relative_to(src).parts if p not in {"", ".", ".."})
-                        dest = _map_dest(parts)
-                        if dest:
-                            file_entries.append((fp, dest))
-                total_files = len(file_entries)
-                total_bytes = sum(fp.stat().st_size for fp, _ in file_entries if fp.is_file())
+                        norm_rel = info.filename.replace("\\", "/")
+                        parts = tuple(p for p in Path(norm_rel).parts if p not in {"", ".", "..", "/"})
+                        mapped = _map_dest(parts)
+                        if mapped:
+                            dest, tkind = mapped
+                            plan_entries.append((norm_rel, info, dest, int(info.file_size), tkind))
+                else:
+                    for root, _dirs, files in os.walk(src):
+                        for fname in files:
+                            if fname.endswith(TMP_SUFFIX):
+                                continue
+                            fp = Path(root) / fname
+                            rel_posix = str(fp.relative_to(src)).replace("\\", "/")
+                            parts = tuple(p for p in fp.relative_to(src).parts if p not in {"", ".", ".."})
+                            mapped = _map_dest(parts)
+                            if mapped and fp.is_file():
+                                dest, tkind = mapped
+                                plan_entries.append((rel_posix, fp, dest, int(fp.stat().st_size), tkind))
+
+                # Sweep orphan *.r36tmp left by crashes/unplugs in target parent directories before checking resume
+                target_parents = {dest.parent for _, _, dest, _, _ in plan_entries}
+                cleanup_orphan_tmp_files(target_parents)
+
+                def _is_resumable(rel_key: str, dest: Path, expected_size: int) -> bool:
+                    if not resume:
+                        return False
+                    cp_sz = checkpoint_done.get(rel_key)
+                    if cp_sz is None or cp_sz != expected_size:
+                        return False
+                    if make_tmp_path(dest).exists():
+                        return False
+                    try:
+                        return dest.is_file() and dest.stat().st_size == expected_size
+                    except OSError:
+                        return False
+
+                # Free-space pre-check per destination volume (+64 MiB safety margin) before writing a single byte
+                needed_by_kind: dict[str, int] = {"rom": 0, "boot": 0}
+                for rel_key, _item, dest, sz, tkind in plan_entries:
+                    if _is_resumable(rel_key, dest, sz):
+                        continue
+                    existing_sz = 0
+                    try:
+                        if dest.is_file():
+                            existing_sz = dest.stat().st_size
+                    except OSError:
+                        existing_sz = 0
+                    # Atomic copy temporarily needs sz bytes alongside existing file during replace
+                    needed_by_kind[tkind] = needed_by_kind.get(tkind, 0) + max(sz - existing_sz, 0)
+
+                if needed_by_kind["rom"] > 0 and rom_root:
+                    fits, free_b, req_b = check_free_space(Path(rom_root), needed_by_kind["rom"], RESTORE_SPACE_MARGIN_BYTES)
+                    if not fits:
+                        raise OSError(
+                            f"Espaço insuficiente no cartão SD (ROMs): necessários {req_b / 1024**3:.2f} GB "
+                            f"(incluindo margem de 64 MB), disponíveis {free_b / 1024**3:.2f} GB."
+                        )
+                if needed_by_kind["boot"] > 0 and boot_dir is not None:
+                    fits, free_b, req_b = check_free_space(boot_dir, needed_by_kind["boot"], 8 * 1024 * 1024)
+                    if not fits:
+                        raise OSError(
+                            f"Espaço insuficiente na partição BOOT: necessários {req_b / 1024**2:.1f} MB, "
+                            f"disponíveis {free_b / 1024**2:.1f} MB."
+                        )
+
+                total_files = len(plan_entries)
+                total_bytes = sum(sz for _, _, _, sz, _ in plan_entries)
+                bytes_done = 0
+                session_copied_bytes = 0
+                files_done = 0
+                skipped_resumed_count = 0
+                failed_count = 0
+                failed_files: list[dict[str, str]] = []
+                made_dirs: set[Path] = set()
+                if rom_base is not None and rom_base.is_dir():
+                    made_dirs.add(rom_base)
+                if boot_dir is not None and boot_dir.is_dir():
+                    made_dirs.add(boot_dir)
+
+                speed_meter = MovingAverageSpeed(window_seconds=5.0)
+                t_start = time.monotonic()
+                speed_meter.record(0, t_start)
+                last_emit = 0.0
+
+                def _emit(force: bool = False) -> None:
+                    nonlocal last_emit
+                    now = time.monotonic()
+                    if not force and (now - last_emit) < 0.2:
+                        return
+                    last_emit = now
+                    speed = speed_meter.record(session_copied_bytes, now)
+                    if speed <= 0 and session_copied_bytes > 0:
+                        elapsed = max(0.05, now - t_start)
+                        speed = int(session_copied_bytes / elapsed)
+                    rem = max(0, total_bytes - bytes_done)
+                    eta = (rem / speed) if speed > 1024 and total_bytes > 0 else None
+                    pct = (
+                        int((bytes_done / total_bytes) * 100)
+                        if total_bytes > 0
+                        else int((files_done / max(total_files, 1)) * 100)
+                    )
+                    self._update_job(
+                        job_id,
+                        files_done=files_done,
+                        files_total=total_files,
+                        bytes_done=bytes_done,
+                        bytes_total=total_bytes,
+                        skipped_resumed_count=skipped_resumed_count,
+                        failed_count=failed_count,
+                        percent=min(99, pct),
+                        speed_bps=int(speed),
+                        eta_seconds=int(eta) if eta is not None else None,
+                    )
+
                 _emit(True)
-                for fp, dest in file_entries:
+
+                for rel_key, item, dest, sz, tkind in plan_entries:
+                    if ev.is_set():
+                        raise BackupCancelledError("Restauração cancelada pelo usuário.")
                     _verify_media_in_flight(False)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with fp.open("rb") as sh, dest.open("wb") as dh:
-                        while True:
-                            chunk = sh.read(256 * 1024)
-                            if not chunk:
-                                break
-                            dh.write(chunk)
-                            bytes_done += len(chunk)
-                            _emit(False)
-                    files_done += 1
-                    _emit(False)
+
+                    if _is_resumable(rel_key, dest, sz):
+                        skipped_resumed_count += 1
+                        files_done += 1
+                        bytes_done += sz
+                        _emit(False)
+                        continue
+
+                    base_root = boot_dir if tkind == "boot" else rom_base
+                    tmp_path = make_tmp_path(dest)
+                    try:
+                        ensure_parent_dir_safe(dest, made_dirs, base_root=base_root)
+                        if is_zip and zf_handle is not None:
+                            with zf_handle.open(item, "r") as sh, tmp_path.open("wb") as dh:
+                                while True:
+                                    if ev.is_set():
+                                        raise BackupCancelledError("Restauração cancelada pelo usuário.")
+                                    chunk = sh.read(COPY_BUFFER_BYTES)
+                                    if not chunk:
+                                        break
+                                    dh.write(chunk)
+                                    n = len(chunk)
+                                    bytes_done += n
+                                    session_copied_bytes += n
+                                    _emit(False)
+                                dh.flush()
+                        else:
+                            with item.open("rb") as sh, tmp_path.open("wb") as dh:
+                                while True:
+                                    if ev.is_set():
+                                        raise BackupCancelledError("Restauração cancelada pelo usuário.")
+                                    chunk = sh.read(COPY_BUFFER_BYTES)
+                                    if not chunk:
+                                        break
+                                    dh.write(chunk)
+                                    n = len(chunk)
+                                    bytes_done += n
+                                    session_copied_bytes += n
+                                    _emit(False)
+                                dh.flush()
+
+                        atomic_replace_with_retry(tmp_path, dest)
+                        files_done += 1
+                        pending_batch.append((rel_key, dest, sz))
+                        pending_batch_bytes += sz
+                        if (
+                            len(pending_batch) >= CHECKPOINT_BATCH_FILES
+                            or pending_batch_bytes >= CHECKPOINT_BATCH_BYTES
+                            or sz >= CHECKPOINT_SINGLE_LARGE_BYTES
+                        ):
+                            _flush_checkpoint_batch()
+                        _emit(False)
+                    except (BackupCancelledError, MediaMismatchError):
+                        tmp_path.unlink(missing_ok=True)
+                        raise
+                    except OSError as exc:
+                        tmp_path.unlink(missing_ok=True)
+                        if is_disk_full_error(exc):
+                            raise
+                        # Distinguish real per-file conflict (e.g. WinError 183) from mid-transfer SD unplug
+                        _verify_media_in_flight(force=True)
+                        failed_count += 1
+                        if len(failed_files) < MAX_RECORDED_FAILED_FILES:
+                            failed_files.append({"file": str(dest), "error": str(exc)})
+                        _emit(False)
+                    except Exception as exc:
+                        tmp_path.unlink(missing_ok=True)
+                        failed_count += 1
+                        if len(failed_files) < MAX_RECORDED_FAILED_FILES:
+                            failed_files.append({"file": str(dest), "error": str(exc)})
+                        _emit(False)
+
+                _flush_checkpoint_batch()
+            finally:
+                if zf_handle is not None:
+                    zf_handle.close()
 
             if rom_root:
                 self.rom_library.invalidate_cache()
             _emit(True)
+
+            if failed_count == 0:
+                if checkpoint_path is not None:
+                    checkpoint_path.unlink(missing_ok=True)
+                self._update_job(
+                    job_id,
+                    status="completed",
+                    stage="done",
+                    percent=100,
+                    skipped_resumed_count=skipped_resumed_count,
+                    failed_count=0,
+                    failed_files=[],
+                    warning="",
+                    speed_bps=0,
+                    eta_seconds=None,
+                )
+            elif files_done > 0:
+                first_err = failed_files[0]["error"] if failed_files else "conflito de arquivo"
+                self._update_job(
+                    job_id,
+                    status="completed",
+                    stage="done",
+                    percent=100,
+                    skipped_resumed_count=skipped_resumed_count,
+                    failed_count=failed_count,
+                    failed_files=failed_files,
+                    warning=(
+                        f"Restauração concluída com {failed_count} conflito(s)/erro(s) isolado(s) "
+                        f"(ex.: {first_err}). Os demais {files_done} arquivo(s) foram restaurados."
+                    ),
+                    speed_bps=0,
+                    eta_seconds=None,
+                )
+            else:
+                first_err = failed_files[0]["error"] if failed_files else "Falha ao restaurar arquivos."
+                self._update_job(
+                    job_id,
+                    status="failed",
+                    stage="failed",
+                    error=first_err,
+                    failed_count=failed_count,
+                    failed_files=failed_files,
+                    speed_bps=0,
+                    eta_seconds=None,
+                )
+        except BackupCancelledError:
+            try:
+                _flush_checkpoint_batch()
+            except OSError:
+                pass
             self._update_job(
                 job_id,
-                status="completed",
-                stage="done",
-                percent=100,
+                status="cancelled",
+                stage="cancelled",
+                error="",
                 speed_bps=0,
                 eta_seconds=None,
             )

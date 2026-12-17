@@ -245,6 +245,7 @@ class BackupRestoreRequest(BaseModel):
     allow_hardware_mismatch: bool = False
     expected_rom_media_token: str = ""
     expected_boot_media_token: str = ""
+    resume: bool = True
 
 
 def _pick_file_dialog(title: str = "Selecionar arquivo", kind: str = "any") -> str:
@@ -633,13 +634,16 @@ def create_app() -> FastAPI:
 
         for upload in files:
             content = await upload.read()
-            res = rom_library.import_rom_bytes(
-                rom_root=rom_root,
-                system_id=system_id,
-                filename=upload.filename or "unnamed.rom",
-                content=content,
-                profile_id=profile_id,
-            )
+            try:
+                res = rom_library.import_rom_bytes(
+                    rom_root=rom_root,
+                    system_id=system_id,
+                    filename=upload.filename or "unnamed.rom",
+                    content=content,
+                    profile_id=profile_id,
+                )
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
             imported.append(res)
 
             if auto_scrape:
@@ -1099,6 +1103,7 @@ def create_app() -> FastAPI:
                 allow_hardware_mismatch=req.allow_hardware_mismatch,
                 expected_rom_media_token=req.expected_rom_media_token,
                 expected_boot_media_token=req.expected_boot_media_token,
+                resume=req.resume,
             )
         except MediaMismatchError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
@@ -1108,6 +1113,10 @@ def create_app() -> FastAPI:
     @app.get("/api/backup/jobs")
     def list_backup_jobs() -> dict[str, Any]:
         return {"jobs": backup_manager.list_jobs()}
+
+    @app.post("/api/backup/jobs/{job_id}/cancel")
+    def cancel_backup_job(job_id: str) -> dict[str, Any]:
+        return {"cancelled": backup_manager.cancel_job(job_id)}
 
     @app.delete("/api/backup/jobs/{job_id}")
     def dismiss_backup_job(job_id: str) -> dict[str, Any]:
@@ -1169,7 +1178,7 @@ def create_app() -> FastAPI:
     def start_os_image_download(req: OsDownloadImageRequest) -> dict[str, Any]:
         try:
             return os_flasher.start_download_image(url=req.url, filename=req.filename)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/api/os/download-bundle")
@@ -1181,7 +1190,7 @@ def create_app() -> FastAPI:
                 auto_extract=req.auto_extract,
                 delete_parts_after_extract=req.delete_parts_after_extract,
             )
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/os/flashers")

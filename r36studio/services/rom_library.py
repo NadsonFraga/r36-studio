@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import time
@@ -14,7 +15,10 @@ from typing import Any, Optional
 
 from r36studio.models import GameItem, SystemSummary
 from r36studio.services.drive_detector import get_volume_identity
+from r36studio.services.io_resilience import atomic_write_bytes, check_free_space
 from r36studio.services.profile_manager import ProfileManager
+
+IMPORT_SPACE_MARGIN_BYTES = 16 * 1024 * 1024  # +16 MiB free-space safety margin for ROM imports
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 DEFAULT_MEDIA_FOLDERS = [
@@ -255,7 +259,9 @@ class RomLibraryService:
             set_optional_tag("hidden", "true" if hidden else "false")
 
         _indent_xml(root)
-        tree.write(gamelist_path, encoding="utf-8", xml_declaration=True)
+        buf = io.BytesIO()
+        tree.write(buf, encoding="utf-8", xml_declaration=True)
+        atomic_write_bytes(gamelist_path, buf.getvalue(), do_fsync=True)
         return gamelist_path
 
     def remove_gamelist_entry(
@@ -276,7 +282,9 @@ class RomLibraryService:
                     removed = True
             if removed:
                 _indent_xml(root)
-                tree.write(gamelist_path, encoding="utf-8", xml_declaration=True)
+                buf = io.BytesIO()
+                tree.write(buf, encoding="utf-8", xml_declaration=True)
+                atomic_write_bytes(gamelist_path, buf.getvalue(), do_fsync=True)
         except Exception:
             pass
 
@@ -1133,9 +1141,16 @@ class RomLibraryService:
                 "Você importou um arquivo .bin. Lembre-se de importar também o arquivo .cue correspondente ou converter para .chd."
             )
 
+        fits, free_b, req_b = check_free_space(sys_dir, len(content), IMPORT_SPACE_MARGIN_BYTES)
+        if not fits:
+            raise OSError(
+                f"Espaço insuficiente no cartão SD para importar '{safe_name}': "
+                f"necessários {req_b / 1024**2:.1f} MB (com margem de 16 MB), disponíveis {free_b / 1024**2:.1f} MB."
+            )
+
         sys_dir.mkdir(parents=True, exist_ok=True)
         dest = sys_dir / safe_name
-        dest.write_bytes(content)
+        atomic_write_bytes(dest, content, do_fsync=True)
 
         self.upsert_gamelist_entry(
             system_dir=sys_dir,

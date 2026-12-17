@@ -11,13 +11,13 @@ Raspberry Pi Imager) via `assisted_flasher.py` + `sd_partition_doctor.py`. This 
 from __future__ import annotations
 
 import argparse
-from collections import deque
 import concurrent.futures
 import ctypes
 import ctypes.wintypes
 import gzip
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -38,6 +38,12 @@ if __name__ == "__main__":
         sys.path.insert(0, _proj_root)
 
 from r36studio.paths import get_backups_dir
+from r36studio.services.io_resilience import (
+    MovingAverageSpeed,
+    TMP_SUFFIX,
+    atomic_replace_with_retry,
+    check_free_space,
+)
 from r36studio.services.sd_partition_doctor import compute_disk_fingerprint
 
 CHUNK_SIZE = 1 * 1024 * 1024  # 1 MiB sector-aligned chunks
@@ -54,9 +60,12 @@ INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 REMOVABLE_BUS_TYPES = {"USB", "SD", "MMC"}
 FORBIDDEN_BUS_TYPES = {"NVME", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
 EXTRACTION_MARGIN_BYTES = 1 * (1024 ** 3)  # Mandatory +1 GiB safety margin before 7z extraction
+DOWNLOAD_SPACE_MARGIN_BYTES = 1 * (1024 ** 3)  # Mandatory +1 GiB safety margin before OS downloads
 EXTRACTED_IMAGE_EXTS = (".img.xz", ".img.gz", ".img", ".xz", ".gz", ".zip")
 PARALLEL_DOWNLOAD_WORKERS = 8
-PARALLEL_DOWNLOAD_MIN_BYTES = 8 * (1024 ** 2)  # Use 8-stream Range download for files >= 8 MiB
+PARALLEL_DOWNLOAD_MIN_BYTES = 8 * (1024 ** 2)  # Use parallel Range download for files >= 8 MiB
+WORK_STEAL_CHUNK_BYTES = 16 * (1024 ** 2)  # 16 MiB dynamic work-stealing blocks (prevents slow-tail stalls)
+DOWNLOAD_SPEED_WINDOW_SECONDS = 8.0
 CONTENT_RANGE_TOTAL_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
 
 
@@ -80,29 +89,42 @@ def split_byte_ranges(total_size: int, num_workers: int = PARALLEL_DOWNLOAD_WORK
     return ranges
 
 
-class MovingAverageSpeed:
-    """Thread-safe sliding-window transfer speed calculator (default 3s window)."""
+def split_work_chunks(total_size: int, chunk_bytes: int = WORK_STEAL_CHUNK_BYTES) -> list[tuple[int, int]]:
+    """Split [0, total_size - 1] into fixed-size inclusive (start, end) blocks for work-stealing."""
+    if total_size <= 0:
+        return []
+    step = max(1, int(chunk_bytes))
+    chunks: list[tuple[int, int]] = []
+    pos = 0
+    while pos < total_size:
+        end = min(pos + step - 1, total_size - 1)
+        chunks.append((pos, end))
+        pos = end + 1
+    return chunks
 
-    def __init__(self, window_seconds: float = 3.0) -> None:
-        self.window_seconds = max(0.5, float(window_seconds))
-        self._samples: deque[tuple[float, int]] = deque()
-        self._lock = threading.Lock()
 
-    def record(self, total_bytes: int, now: Optional[float] = None) -> int:
-        ts = time.monotonic() if now is None else float(now)
-        with self._lock:
-            self._samples.append((ts, int(total_bytes)))
-            cutoff = ts - self.window_seconds
-            while len(self._samples) > 2 and self._samples[0][0] < cutoff:
-                self._samples.popleft()
-            if len(self._samples) < 2:
-                return 0
-            oldest_ts, oldest_bytes = self._samples[0]
-            dt = ts - oldest_ts
-            if dt <= 0.05:
-                return 0
-            delta = max(0, int(total_bytes) - oldest_bytes)
-            return int(delta / dt)
+def cleanup_orphaned_temp_artifacts(os_images_dir: Path) -> dict[str, int]:
+    """Remove stale .part / .r36tmp files and _extract_* temp folders left by crashes or kills."""
+    removed_files = 0
+    removed_dirs = 0
+    if not os_images_dir.is_dir():
+        return {"removed_files": 0, "removed_dirs": 0}
+    try:
+        for entry in list(os_images_dir.iterdir()):
+            name = entry.name
+            if entry.is_dir() and name.startswith("_extract_"):
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed_dirs += 1
+            elif entry.is_file() and (name.endswith(".part") or name.endswith(TMP_SUFFIX)):
+                try:
+                    entry.unlink()
+                    removed_files += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return {"removed_files": removed_files, "removed_dirs": removed_dirs}
 
 
 def _probe_download_target(url: str) -> tuple[str, int, bool]:
@@ -129,11 +151,14 @@ def _download_file_accelerated(
     cancel_event: threading.Event,
     on_progress_delta: Callable[[int, int], None],
     num_workers: int = PARALLEL_DOWNLOAD_WORKERS,
+    work_chunk_bytes: int = WORK_STEAL_CHUNK_BYTES,
+    min_parallel_bytes: int = PARALLEL_DOWNLOAD_MIN_BYTES,
+    space_margin_bytes: int = DOWNLOAD_SPACE_MARGIN_BYTES,
 ) -> int:
-    """Download a URL into tmp_path using 8 parallel HTTP Range streams (with single-stream fallback).
+    """Download a URL into tmp_path using dynamic work-stealing HTTP Range chunks (with single-stream fallback).
 
-    Calls on_progress_delta(delta_bytes, known_file_total) incrementally as chunks arrive.
-    Raises DownloadCancelledError immediately if cancel_event is set.
+    Workers pull 16 MiB chunks dynamically from a shared queue over keep-alive connections so fast
+    streams steal remaining blocks when another stream stalls near the end of a large image.
     """
     if cancel_event.is_set():
         raise DownloadCancelledError("Download cancelado pelo usuário.")
@@ -141,27 +166,49 @@ def _download_file_accelerated(
     final_url, probed_total, supports_range = _probe_download_target(url)
     file_total = probed_total or int(expected_size or 0)
 
-    if supports_range and file_total >= PARALLEL_DOWNLOAD_MIN_BYTES and num_workers > 1:
-        ranges = split_byte_ranges(file_total, num_workers)
+    if file_total > 0 and space_margin_bytes >= 0:
+        fits, free_b, req_b = check_free_space(tmp_path.parent, file_total, space_margin_bytes)
+        if not fits:
+            raise OSError(
+                f"Espaço livre insuficiente para baixar a imagem: necessários {req_b / 1024**3:.2f} GB "
+                f"(arquivo + margem de segurança), disponíveis {free_b / 1024**3:.2f} GB."
+            )
+
+    if supports_range and file_total >= min_parallel_bytes and num_workers > 1:
+        # Ensure at least num_workers blocks when file_total is between min_parallel_bytes and workers*work_chunk_bytes
+        eff_chunk = min(int(work_chunk_bytes), max(1, (file_total + num_workers - 1) // num_workers))
+        chunks = split_work_chunks(file_total, eff_chunk)
         # Pre-allocate target .part file so workers write to disjoint byte regions safely
         with tmp_path.open("wb") as f:
             f.truncate(file_total)
 
+        work_q: queue.Queue[tuple[int, int]] = queue.Queue()
+        for rng in chunks:
+            work_q.put(rng)
+
         worker_error: list[BaseException] = []
         err_lock = threading.Lock()
+        active_workers = min(int(num_workers), len(chunks))
 
-        def _worker(start: int, end: int) -> None:
-            cursor = start
+        def _worker() -> None:
             headers_base = {"User-Agent": "R36Studio/0.3.0"}
-            with tmp_path.open("r+b") as fh:
-                for attempt in range(4):
-                    if cancel_event.is_set():
-                        return
+            with tmp_path.open("r+b") as fh, httpx.Client(follow_redirects=True, timeout=30.0) as client:
+                while not cancel_event.is_set():
                     with err_lock:
                         if worker_error:
                             return
                     try:
-                        with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+                        start, end = work_q.get_nowait()
+                    except queue.Empty:
+                        return
+                    cursor = start
+                    for attempt in range(4):
+                        if cancel_event.is_set():
+                            return
+                        with err_lock:
+                            if worker_error:
+                                return
+                        try:
                             hdrs = {**headers_base, "Range": f"bytes={cursor}-{end}"}
                             with client.stream("GET", final_url, headers=hdrs) as resp:
                                 if resp.status_code != 206:
@@ -180,17 +227,17 @@ def _download_file_accelerated(
                                     n = len(data)
                                     cursor += n
                                     on_progress_delta(n, file_total)
-                        if cursor > end:
-                            return
-                    except Exception as exc:
-                        if attempt >= 3 or cancel_event.is_set():
-                            with err_lock:
-                                worker_error.append(exc)
-                            return
-                        time.sleep(0.6 * (attempt + 1))
+                            if cursor > end:
+                                break
+                        except Exception as exc:
+                            if attempt >= 3 or cancel_event.is_set():
+                                with err_lock:
+                                    worker_error.append(exc)
+                                return
+                            time.sleep(0.6 * (attempt + 1))
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(ranges)) as pool:
-            futs = [pool.submit(_worker, s, e) for s, e in ranges]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=active_workers) as pool:
+            futs = [pool.submit(_worker) for _ in range(active_workers)]
             for fut in concurrent.futures.as_completed(futs):
                 fut.result()
 
@@ -316,8 +363,9 @@ def extract_7z_archive_safe(
     part_paths: list[Path],
     delete_parts_after_extract: bool = False,
     margin_bytes: int = EXTRACTION_MARGIN_BYTES,
+    cancel_event: Optional[threading.Event] = None,
 ) -> dict[str, Any]:
-    """Safely extract a .7z / .7z.001 archive with all 3 mandatory guards:
+    """Safely extract a .7z / .7z.001 archive with all 3 mandatory guards + cancellation support:
 
     1. Space check via `7z l -slt` vs `shutil.disk_usage()` requiring +1 GiB margin.
     2. Extracts into an isolated temp subfolder under out_dir and moves the exact image file
@@ -325,6 +373,9 @@ def extract_7z_archive_safe(
     3. Only deletes source .001/.002 parts if `7z x` exit code is STRICTLY 0 AND the final
        extracted file exists with valid non-zero size matching expected size (when known).
     """
+    if cancel_event is not None and cancel_event.is_set():
+        raise DownloadCancelledError("Extração cancelada pelo usuário.")
+
     uncompressed_bytes, entries = inspect_7z_archive(seven_zip, first_part)
     if not entries or uncompressed_bytes <= 0:
         raise RuntimeError(f"Nenhum arquivo extraível válido encontrado em '{first_part.name}'.")
@@ -353,18 +404,54 @@ def extract_7z_archive_safe(
 
     extract_tmp = Path(tempfile.mkdtemp(prefix="_extract_", dir=str(out_dir)))
     try:
-        proc = subprocess.run(
-            [str(seven_zip), "x", "-y", f"-o{extract_tmp}", str(first_part)],
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        cmd = [str(seven_zip), "x", "-y", f"-o{extract_tmp}", str(first_part)]
+        if cancel_event is None:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            returncode = proc.returncode
+            stdout_txt = proc.stdout or ""
+            stderr_txt = proc.stderr or ""
+        else:
+            popen = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            deadline = time.monotonic() + 1800.0
+            while popen.poll() is None:
+                if cancel_event.is_set():
+                    try:
+                        popen.terminate()
+                        popen.wait(timeout=2.0)
+                    except Exception:
+                        try:
+                            popen.kill()
+                            popen.wait(timeout=2.0)
+                        except Exception:
+                            pass
+                    raise DownloadCancelledError("Extração cancelada pelo usuário.")
+                if time.monotonic() > deadline:
+                    try:
+                        popen.kill()
+                    except Exception:
+                        pass
+                    raise TimeoutError("Tempo limite excedido na extração via 7-Zip.")
+                time.sleep(0.2)
+            stdout_txt, stderr_txt = popen.communicate()
+            returncode = popen.returncode
+
         # Guard #3: STRICTLY exit code 0 (never 1 or 2)
-        if proc.returncode != 0:
+        if returncode != 0:
             raise RuntimeError(
-                f"7-Zip falhou na extração (código {proc.returncode}); as partes originais foram mantidas intactas. "
-                f"{(proc.stderr or proc.stdout or '').strip()[:240]}"
+                f"7-Zip falhou na extração (código {returncode}); as partes originais foram mantidas intactas. "
+                f"{(stderr_txt or stdout_txt or '').strip()[:240]}"
             )
 
         extracted_files = [p for p in extract_tmp.rglob("*") if p.is_file()]
@@ -389,7 +476,7 @@ def extract_7z_archive_safe(
             raise RuntimeError("Falha ao mover imagem extraída para backups/os_images/. Partes originais preservadas.")
 
         deleted_parts: list[str] = []
-        if delete_parts_after_extract and proc.returncode == 0 and final_dest.is_file() and final_dest.stat().st_size > 0:
+        if delete_parts_after_extract and returncode == 0 and final_dest.is_file() and final_dest.stat().st_size > 0:
             for part_p in part_paths:
                 try:
                     if part_p.is_file() and part_p.resolve() != final_dest.resolve():
@@ -761,7 +848,7 @@ def _elevated_snapshot_main(
                             "eta_seconds": eta,
                         })
 
-        os.replace(tmp_gz_path, output_gz_path)
+        atomic_replace_with_retry(tmp_gz_path, output_gz_path)
 
         meta_path = output_gz_path.with_suffix(".snapshot.json")
         meta_path.write_text(
@@ -810,10 +897,15 @@ def _elevated_snapshot_main(
 class OsFlasherService:
     """Manages OS image downloads and read-only system snapshots."""
 
-    def __init__(self) -> None:
+    def __init__(self, cleanup_orphans: bool = True) -> None:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
+        if cleanup_orphans:
+            try:
+                cleanup_orphaned_temp_artifacts(get_backups_dir() / "os_images")
+            except OSError:
+                pass
 
     def _update_job(self, job_id: str, **updates: Any) -> None:
         with self._lock:
@@ -883,7 +975,7 @@ class OsFlasherService:
 
         def _worker() -> None:
             tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
-            speed_meter = MovingAverageSpeed(window_seconds=3.0)
+            speed_meter = MovingAverageSpeed(window_seconds=DOWNLOAD_SPEED_WINDOW_SECONDS)
             prog_lock = threading.Lock()
             state_box = {"done": 0, "total": 0, "last_t": 0.0}
 
@@ -919,7 +1011,7 @@ class OsFlasherService:
                     cancel_event=cancel_event,
                     on_progress_delta=_on_delta,
                 )
-                os.replace(tmp_path, dest_path)
+                atomic_replace_with_retry(tmp_path, dest_path)
                 self._update_job(
                     job_id,
                     status="completed",
@@ -983,6 +1075,21 @@ class OsFlasherService:
         display_name = bundle_name.strip() or clean_parts[0]["filename"]
         est_total = sum(p["size_bytes"] for p in clean_parts)
 
+        # Pre-check disk space for missing parts before starting download (+1 GiB margin)
+        missing_bytes = 0
+        for part in clean_parts:
+            existing = out_dir / part["filename"]
+            exp_sz = int(part["size_bytes"] or 0)
+            if not (existing.is_file() and exp_sz > 0 and existing.stat().st_size == exp_sz):
+                missing_bytes += exp_sz
+        if missing_bytes > 0:
+            fits, free_b, req_b = check_free_space(out_dir, missing_bytes, DOWNLOAD_SPACE_MARGIN_BYTES)
+            if not fits:
+                raise OSError(
+                    f"Espaço livre insuficiente para baixar '{display_name}': necessários {req_b / 1024**3:.2f} GB "
+                    f"(partes + 1,00 GB de margem), disponíveis {free_b / 1024**3:.2f} GB."
+                )
+
         job_id = f"osdl_{uuid.uuid4().hex[:10]}"
         job = {
             "id": job_id,
@@ -1011,7 +1118,7 @@ class OsFlasherService:
             completed_bytes_before_part = 0
             total_expected = est_total
             total_parts = len(clean_parts)
-            speed_meter = MovingAverageSpeed(window_seconds=3.0)
+            speed_meter = MovingAverageSpeed(window_seconds=DOWNLOAD_SPEED_WINDOW_SECONDS)
             prog_lock = threading.Lock()
             net_downloaded_box = {"bytes": 0, "last_t": 0.0}
 
@@ -1082,7 +1189,7 @@ class OsFlasherService:
                             cancel_event=cancel_event,
                             on_progress_delta=_on_part_delta,
                         )
-                        os.replace(tmp_path, dest_path)
+                        atomic_replace_with_retry(tmp_path, dest_path)
                         completed_bytes_before_part += dest_path.stat().st_size
                         downloaded_paths.append(dest_path)
                     except Exception:
@@ -1128,6 +1235,7 @@ class OsFlasherService:
                         out_dir=out_dir,
                         part_paths=downloaded_paths,
                         delete_parts_after_extract=delete_parts_after_extract,
+                        cancel_event=cancel_event,
                     )
                     if ext_res.get("skipped_low_space"):
                         self._update_job(
