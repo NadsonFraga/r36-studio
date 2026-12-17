@@ -6,11 +6,11 @@
   "auto_scrape_on_import": true,
   "scraper_source": "libretro",
   "scraper_art_type": "Named_Boxarts",
-  "last_selected_rom_root": "E:\\",
-  "last_selected_boot_root": "D:\\",
+  "last_selected_rom_root": "",
+  "last_selected_boot_root": "",
   "custom_os_repos": [],
   "community": {
-    "repository_url": "https://github.com/your-username/R36Studio",
-    "issues_url": "https://github.com/your-username/R36Studio/issues"
+    "repository_url": "https://github.com/NadsonFraga/r36-studio",
+    "issues_url": "https://github.com/NadsonFraga/r36-studio/issues"
   }
 }

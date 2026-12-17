@@ -11,6 +11,7 @@ backups/*
 !backups/.gitkeep
 database/portmaster_cache.json
 database/libretro_index/
+database/linux_cache/
 database/os_releases_cache.json
 *.log
 .DS_Store
