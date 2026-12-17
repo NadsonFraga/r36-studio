@@ -19,8 +19,55 @@ from r36studio.models import DriveInfo
 from r36studio.services.profile_manager import ProfileManager
 
 DRIVE_REMOVABLE = 2
-BOOT_LABEL_HINTS = {"BOOT", "EMUELEC", "ROCKNIX", "AMBERELEC", "JELOS"}
+BOOT_LABEL_HINTS = {
+    "BOOT",
+    "EMUELEC",
+    "ROCKNIX",
+    "AMBERELEC",
+    "JELOS",
+    "PAN4ELEC",
+    "UNOFFICIALOS",
+    "DARKOS",
+    "ARKOS",
+    "BATOCERA",
+}
 ROM_LABEL_HINTS = {"EASYROMS", "EE_ROMS", "EEROMS", "GAMES", "STORAGE", "ROMS"}
+EXT4_ONE_CARD_BOOT_LABELS = {"ROCKNIX", "AMBERELEC", "JELOS", "PAN4ELEC", "UNOFFICIALOS"}
+
+
+def _get_windows_external_bus_letters() -> set[str]:
+    """Return drive letters (e.g. {'D:', 'E:'}) backed strictly by external USB/SD/MMC non-system disks.
+
+    Safely supports USB SD card readers that Windows reports as DRIVE_FIXED without EVER exposing
+    internal SATA/NVMe/RAID disks.
+    """
+    if sys.platform != "win32":
+        return set()
+    ps_cmd = (
+        "$letters = @(); "
+        "$disks = Get-Disk -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.BusType -in @('USB','SD','MMC') -and -not $_.IsSystem -and -not $_.IsBoot }; "
+        "foreach ($d in $disks) { "
+        "  foreach ($p in (Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue)) { "
+        "    if ($p.DriveLetter) { $letters += (([string]$p.DriveLetter).Trim().ToUpper() + ':') } "
+        "  } "
+        "}; "
+        "$letters -join ','"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        raw = (proc.stdout or "").strip()
+        if not raw:
+            return set()
+        return {tok.strip().upper() for tok in raw.split(",") if len(tok.strip()) == 2 and tok.strip().endswith(":")}
+    except Exception:
+        return set()
 
 
 def _get_windows_volume_info(mountpoint: str) -> tuple[str, str, str]:
@@ -173,6 +220,7 @@ class DriveDetector:
     def scan_drives(self, include_fixed: bool = False) -> list[DriveInfo]:
         results: list[DriveInfo] = []
         system_drive = os.environ.get("SystemDrive", "C:").upper()
+        external_bus_letters = set() if include_fixed else _get_windows_external_bus_letters()
 
         for part in psutil.disk_partitions(all=False):
             mount = part.mountpoint
@@ -180,15 +228,16 @@ class DriveDetector:
                 continue
 
             is_removable = _is_windows_removable(mount) or ("removable" in part.opts.lower())
+            mount_letter = Path(mount).drive.upper()
+            is_external_bus = mount_letter in external_bus_letters
             label = _get_windows_volume_label(mount)
             upper_label = label.upper()
 
-            # Skip Windows OS drive unless explicitly requested
+            # Skip Windows OS drive and internal fixed drives (NVMe/SATA) unless explicitly requested
             if not include_fixed and not is_removable:
-                # Still include fixed/USB-adapter partitions whose volume label strongly matches R36S
-                if upper_label not in BOOT_LABEL_HINTS and upper_label not in ROM_LABEL_HINTS:
-                    continue
                 if mount.upper().startswith(system_drive):
+                    continue
+                if not is_external_bus and upper_label not in BOOT_LABEL_HINTS and upper_label not in ROM_LABEL_HINTS:
                     continue
 
             root = Path(mount)
@@ -253,6 +302,18 @@ class DriveDetector:
                     notes=notes,
                 )
             )
+
+        # Flag 1-SD Linux ext4 setups (ROCKNIX/AmberELEC/Pan4ELEC) when only BOOT is visible in Windows
+        has_roms_drive = any(d.role in {"roms", "combined"} for d in results)
+        if not has_roms_drive:
+            for d in results:
+                if d.role == "boot" and (
+                    d.label.upper() in EXT4_ONE_CARD_BOOT_LABELS
+                    or (d.detected_profile_id in {"rocknix", "amberelec"})
+                ):
+                    d.notes.append(
+                        "Setup 1-SD Linux (ROCKNIX/AmberELEC/Pan4ELEC): a partição STORAGE é ext4 (invisível no Windows — NÃO formate)."
+                    )
 
         # Sort so recognized R36S partitions appear first
         role_priority = {"boot": 0, "roms": 1, "combined": 2, "unknown": 3}

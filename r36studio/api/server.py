@@ -27,6 +27,7 @@ from r36studio.services.drive_detector import (
 from r36studio.services.dtb_analyzer import DtbAnalyzer
 from r36studio.services.linux_partition_reader import (
     inspect_linux_partition_with_uac,
+    invalidate_linux_cache,
     load_cached_linux_report,
 )
 from r36studio.services.os_manager import OsManagerService
@@ -433,6 +434,7 @@ def create_app() -> FastAPI:
     def eject_sd_drive(req: EjectDriveRequest) -> dict[str, Any]:
         # Release any cached references before requesting Windows safe removal
         rom_library.invalidate_cache()
+        invalidate_linux_cache(req.drive_path)
         try:
             return drive_detector.eject_drive(req.drive_path)
         except (ValueError, FileNotFoundError, RuntimeError) as exc:
@@ -476,8 +478,11 @@ def create_app() -> FastAPI:
         return dtb_analyzer.get_backups_summary()
 
     @app.get("/api/diagnostics/linux-cache")
-    def get_linux_partition_cache(drive_path: str = Query("")) -> dict[str, Any]:
-        cached = load_cached_linux_report(drive_path)
+    def get_linux_partition_cache(
+        drive_path: str = Query(""),
+        boot_path: str = Query(""),
+    ) -> dict[str, Any]:
+        cached = load_cached_linux_report(drive_path, boot_path=boot_path)
         return {"cached": cached is not None, "report": cached}
 
     @app.post("/api/diagnostics/read-linux-partition")
@@ -1217,11 +1222,14 @@ def create_app() -> FastAPI:
             label="BOOT",
         )
         try:
-            return assisted_flasher.inject_dtb_into_boot(
+            res = assisted_flasher.inject_dtb_into_boot(
                 dtb_backup_dir=req.dtb_backup_dir,
                 boot_root=req.boot_root,
                 allow_mismatch=req.allow_mismatch,
             )
+            if res.get("injected"):
+                invalidate_linux_cache()
+            return res
         except (ValueError, FileNotFoundError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1286,7 +1294,7 @@ def create_app() -> FastAPI:
     @app.post("/api/sd-doctor/clean-disk")
     def clean_sd_doctor_disk(req: SdDoctorCleanRequest) -> dict[str, Any]:
         try:
-            return sd_doctor.clean_disk(
+            res = sd_doctor.clean_disk(
                 disk_number=req.disk_number,
                 expected_model=req.expected_model,
                 expected_size_bytes=req.expected_size_bytes,
@@ -1294,6 +1302,9 @@ def create_app() -> FastAPI:
                 confirm_risky_disk=req.confirm_risky_disk,
                 confirmation_phrase=req.confirmation_phrase,
             )
+            rom_library.invalidate_cache()
+            invalidate_linux_cache()
+            return res
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
         except (ValueError, RuntimeError, TimeoutError) as exc:

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from r36studio.models import GameItem, SystemSummary
+from r36studio.services.drive_detector import get_volume_identity
 from r36studio.services.profile_manager import ProfileManager
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -124,7 +125,7 @@ GENERIC_ROM_EXTS = [
 class RomLibraryService:
     def __init__(self, profile_manager: ProfileManager) -> None:
         self.profile_manager = profile_manager
-        self._cache: dict[tuple[str, str], _LibraryCacheEntry] = {}
+        self._cache: dict[tuple[str, str, str], _LibraryCacheEntry] = {}
 
     def _get_profile_or_default(self, profile_id: Optional[str]) -> dict[str, Any]:
         if profile_id:
@@ -133,8 +134,9 @@ class RomLibraryService:
                 return prof
         return self.profile_manager.get_profile("arkos") or self.profile_manager.list_profiles()[0]
 
-    def _cache_key(self, rom_root: str, profile_id: str) -> tuple[str, str]:
-        return (str(Path(rom_root).resolve()).lower(), profile_id)
+    def _cache_key(self, rom_root: str, profile_id: str) -> tuple[str, str, str]:
+        media_tok = get_volume_identity(rom_root).get("media_token", "")
+        return (str(Path(rom_root).resolve()).lower(), profile_id, media_tok)
 
     def invalidate_cache(self, rom_root: Optional[str] = None) -> None:
         if not rom_root:

@@ -29,6 +29,7 @@ if __name__ == "__main__":
         sys.path.insert(0, _proj_root)
 
 from r36studio.paths import get_database_dir
+from r36studio.services.drive_detector import compute_boot_dir_digest, get_volume_identity
 
 EXT4_SUPER_MAGIC = 0xEF53
 EXT4_EXTENTS_FL = 0x80000
@@ -38,6 +39,46 @@ S_IFMT = 0xF000
 S_IFDIR = 0x4000
 S_IFREG = 0x8000
 S_IFLNK = 0xA000
+
+BTRFS_SUPER_OFFSET = 0x10000
+BTRFS_MAGIC = b"_BHRfS_M"
+
+
+class BtrfsSuperblockReader:
+    """Strictly read-only BTRFS superblock inspector (used by dArkOS / dArkOS4Clone ROOTFS)."""
+
+    def __init__(self, stream: BinaryIO, part_offset: int) -> None:
+        self.stream = stream
+        self.part_offset = part_offset
+
+        sb = self._read_raw(BTRFS_SUPER_OFFSET, 1024)
+        if len(sb) < 0x240 or sb[0x40:0x48] != BTRFS_MAGIC:
+            raise ValueError("Not a valid BTRFS superblock.")
+
+        self.sectorsize = struct.unpack_from("<I", sb, 0x90)[0]
+        self.nodesize = struct.unpack_from("<I", sb, 0x94)[0]
+        if self.sectorsize <= 0 or self.nodesize <= 0:
+            raise ValueError("Invalid BTRFS geometry.")
+
+        self.generation = struct.unpack_from("<Q", sb, 0x48)[0]
+        self.total_bytes = struct.unpack_from("<Q", sb, 0x70)[0]
+        self.bytes_used = struct.unpack_from("<Q", sb, 0x78)[0]
+        self.free_bytes = max(0, self.total_bytes - self.bytes_used)
+        raw_fsid = sb[0x20:0x30]
+        self.uuid = (
+            f"{raw_fsid[0:4].hex()}-{raw_fsid[4:6].hex()}-{raw_fsid[6:8].hex()}-"
+            f"{raw_fsid[8:10].hex()}-{raw_fsid[10:16].hex()}"
+        )
+        self.volume_name = sb[0x12B : 0x12B + 256].split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+
+    def _read_raw(self, offset: int, size: int) -> bytes:
+        abs_off = self.part_offset + offset
+        aligned_off = (abs_off // 512) * 512
+        lead = abs_off - aligned_off
+        aligned_size = ((lead + size + 511) // 512) * 512
+        self.stream.seek(aligned_off)
+        raw = self.stream.read(aligned_size)
+        return raw[lead : lead + size]
 
 
 class Ext4ReadOnlyReader:
@@ -63,6 +104,7 @@ class Ext4ReadOnlyReader:
         self.blocks_per_group = struct.unpack_from("<I", sb, 0x20)[0]
         self.inodes_per_group = struct.unpack_from("<I", sb, 0x28)[0]
         self.rev_level = struct.unpack_from("<I", sb, 0x4C)[0]
+        self.write_time = struct.unpack_from("<I", sb, 0x30)[0]
         self.inode_size = struct.unpack_from("<H", sb, 0x58)[0] if self.rev_level >= 1 else 128
         self.feature_incompat = struct.unpack_from("<I", sb, 0x60)[0]
         desc_size = struct.unpack_from("<H", sb, 0xFE)[0]
@@ -291,13 +333,14 @@ def _get_physical_drive_number_windows(drive_path: str) -> int:
 
 
 def _discover_partitions(stream: BinaryIO) -> list[tuple[int, int]]:
-    """Return list of (start_byte_offset, size_bytes) from MBR and/or GPT."""
+    """Return list of (start_byte_offset, size_bytes) from MBR (primary + extended EBR) and/or GPT."""
     stream.seek(0)
     mbr = stream.read(512)
     if len(mbr) < 512:
         return []
 
     parts: list[tuple[int, int]] = []
+    extended_bases: list[int] = []
     has_gpt_protective = False
     for i in range(4):
         off = 446 + i * 16
@@ -305,8 +348,33 @@ def _discover_partitions(stream: BinaryIO) -> list[tuple[int, int]]:
         lba_start, lba_count = struct.unpack_from("<II", mbr, off + 8)
         if ptype == 0xEE:
             has_gpt_protective = True
+        elif ptype in {0x05, 0x0F} and lba_start > 0:
+            extended_bases.append(lba_start)
         elif ptype != 0 and lba_start > 0 and lba_count > 0:
             parts.append((lba_start * 512, lba_count * 512))
+
+    # Walk extended EBR logical partition chain (guard against cyclic chains)
+    for ext_base in extended_bases:
+        cur_ebr_lba = ext_base
+        visited: set[int] = set()
+        for _ in range(32):
+            if cur_ebr_lba in visited or cur_ebr_lba <= 0:
+                break
+            visited.add(cur_ebr_lba)
+            stream.seek(cur_ebr_lba * 512)
+            ebr = stream.read(512)
+            if len(ebr) < 512 or ebr[510:512] != b"\x55\xaa":
+                break
+            p1_type = ebr[446 + 4]
+            p1_rel, p1_cnt = struct.unpack_from("<II", ebr, 446 + 8)
+            if p1_type != 0 and p1_rel > 0 and p1_cnt > 0:
+                parts.append(((cur_ebr_lba + p1_rel) * 512, p1_cnt * 512))
+            p2_type = ebr[462 + 4]
+            p2_rel, _p2_cnt = struct.unpack_from("<II", ebr, 462 + 8)
+            if p2_type in {0x05, 0x0F} and p2_rel > 0:
+                cur_ebr_lba = ext_base + p2_rel
+            else:
+                break
 
     # Parse GPT header at LBA 1
     stream.seek(512)
@@ -428,10 +496,39 @@ def inspect_linux_partition_direct(drive_path: str) -> dict[str, Any]:
         found_reports: list[dict[str, Any]] = []
 
         for start_off, size_bytes in partitions:
-            # Check ext4 magic at +1024 + 0x38
+            # 1. Try ext2/3/4
+            reader: Optional[Ext4ReadOnlyReader] = None
             try:
                 reader = Ext4ReadOnlyReader(stream, start_off)
             except Exception:
+                reader = None
+
+            if reader is None:
+                # 2. Try BTRFS superblock (dArkOS / dArkOS4Clone ROOTFS)
+                try:
+                    btrfs = BtrfsSuperblockReader(stream, start_off)
+                    found_reports.append(
+                        {
+                            "fs_type": "btrfs",
+                            "volume_name": btrfs.volume_name or "ROOTFS",
+                            "partition_size_bytes": size_bytes,
+                            "linux_total_bytes": btrfs.total_bytes,
+                            "linux_free_bytes": btrfs.free_bytes,
+                            "ext4_total_bytes": btrfs.total_bytes,
+                            "ext4_free_bytes": btrfs.free_bytes,
+                            "btrfs_generation": btrfs.generation,
+                            "btrfs_uuid": btrfs.uuid,
+                            "os_version": "dArkOS (Linux BTRFS)" if (btrfs.volume_name or "").upper() in {"", "ROOTFS", "DARKOS"} else f"Linux BTRFS ({btrfs.volume_name})",
+                            "es_systems_path": "",
+                            "system_count": 0,
+                            "cores_count": 0,
+                            "portmaster_modern": None,
+                            "systems": [],
+                            "notes": "Partição Linux BTRFS lida com sucesso via superbloco (somente leitura).",
+                        }
+                    )
+                except Exception:
+                    pass
                 continue
 
             os_release = ""
@@ -514,10 +611,14 @@ def inspect_linux_partition_direct(drive_path: str) -> dict[str, Any]:
 
             found_reports.append(
                 {
+                    "fs_type": "ext4",
                     "volume_name": reader.volume_name,
                     "partition_size_bytes": size_bytes,
+                    "linux_total_bytes": reader.ext4_total_bytes,
+                    "linux_free_bytes": reader.ext4_free_bytes,
                     "ext4_total_bytes": reader.ext4_total_bytes,
                     "ext4_free_bytes": reader.ext4_free_bytes,
+                    "ext4_write_time": reader.write_time,
                     "os_version": pretty_name,
                     "es_systems_path": es_cfg_path,
                     "system_count": len(systems),
@@ -529,7 +630,7 @@ def inspect_linux_partition_direct(drive_path: str) -> dict[str, Any]:
 
     if not found_reports:
         raise FileNotFoundError(
-            "Nenhuma partição Linux ext4 encontrada neste cartão SD."
+            "Nenhuma partição Linux (ext4 ou BTRFS) encontrada neste cartão SD."
         )
 
     # Prefer the ext4 partition that actually contains es_systems.cfg
@@ -540,18 +641,57 @@ def inspect_linux_partition_direct(drive_path: str) -> dict[str, Any]:
     return best
 
 
-def _cache_file_for_drive(drive_path: str) -> Path:
+def compute_linux_cache_fingerprint(drive_path: str, boot_path: str = "") -> Optional[str]:
+    """Build a media-bound cache key (volume serial + capacity + label + optional BOOT digest).
+
+    Returns None when volume identity cannot be verified (fail-closed: never serve stale cache).
+    """
+    vid = get_volume_identity(drive_path)
+    if not vid.get("exists") or not vid.get("identity_valid") or not vid.get("media_token"):
+        return None
+    boot_sig = compute_boot_dir_digest(boot_path) if boot_path else ""
+    composite = f"{vid['media_token']}|boot={boot_sig}"
+    return hashlib.sha256(composite.encode("utf-8")).hexdigest()[:16]
+
+
+def _cache_file_for_drive(drive_path: str, boot_path: str = "") -> Optional[Path]:
+    fp = compute_linux_cache_fingerprint(drive_path, boot_path=boot_path)
+    if not fp:
+        return None
     cache_dir = get_database_dir() / "linux_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    key = hashlib.md5(Path(drive_path).drive.upper().encode()).hexdigest()[:10]
-    return cache_dir / f"linux_{key}.json"
+    return cache_dir / f"linux_{fp}.json"
 
 
-def load_cached_linux_report(drive_path: str) -> Optional[dict[str, Any]]:
+def invalidate_linux_cache(drive_path: str = "", boot_path: str = "") -> int:
+    """Delete cached Linux partition report(s) on eject, clean, or DTB injection."""
+    cache_dir = get_database_dir() / "linux_cache"
+    if not cache_dir.is_dir():
+        return 0
+    removed = 0
+    if drive_path:
+        cfile = _cache_file_for_drive(drive_path, boot_path=boot_path)
+        if cfile and cfile.is_file():
+            try:
+                cfile.unlink()
+                removed += 1
+            except OSError:
+                pass
+        return removed
+    for p in cache_dir.glob("linux_*.json"):
+        try:
+            p.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def load_cached_linux_report(drive_path: str, boot_path: str = "") -> Optional[dict[str, Any]]:
     if not drive_path:
         return None
-    cfile = _cache_file_for_drive(drive_path)
-    if not cfile.is_file():
+    cfile = _cache_file_for_drive(drive_path, boot_path=boot_path)
+    if not cfile or not cfile.is_file():
         return None
     try:
         report = json.loads(cfile.read_text(encoding="utf-8"))
@@ -597,9 +737,9 @@ def inspect_linux_partition_with_uac(drive_path: str) -> dict[str, Any]:
 
     if is_admin:
         report = inspect_linux_partition_direct(clean_drive)
-        _cache_file_for_drive(clean_drive).write_text(
-            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        cfile = _cache_file_for_drive(clean_drive)
+        if cfile:
+            cfile.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         return report
 
     # Spawn a short-lived elevated read-only helper writing result to a temp JSON file
@@ -640,9 +780,9 @@ def inspect_linux_partition_with_uac(drive_path: str) -> dict[str, Any]:
         if not out_file.is_file():
             raise TimeoutError("Tempo esgotado aguardando a leitura da partição Linux.")
         report = json.loads(out_file.read_text(encoding="utf-8"))
-        _cache_file_for_drive(clean_drive).write_text(
-            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        cfile = _cache_file_for_drive(clean_drive)
+        if cfile:
+            cfile.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         return report
     finally:
         for p in (out_file, err_file):
