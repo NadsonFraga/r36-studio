@@ -67,6 +67,7 @@ def get_volume_identity(path_str: str) -> dict[str, Any]:
     if not raw:
         return {
             "exists": False,
+            "identity_valid": False,
             "mount": "",
             "volume_serial": "",
             "label": "",
@@ -78,6 +79,7 @@ def get_volume_identity(path_str: str) -> dict[str, Any]:
     if not p.exists():
         return {
             "exists": False,
+            "identity_valid": False,
             "mount": "",
             "volume_serial": "",
             "label": "",
@@ -94,9 +96,11 @@ def get_volume_identity(path_str: str) -> dict[str, Any]:
     except OSError:
         total_bytes = 0
     norm_label = label.upper().replace(":", "_")
-    token = f"{serial_hex or 'NOSERIAL'}:{total_bytes}:{norm_label}"
+    identity_valid = bool(total_bytes > 0 and (serial_hex or sys.platform != "win32"))
+    token = f"{serial_hex}:{total_bytes}:{norm_label}" if identity_valid else ""
     return {
         "exists": True,
+        "identity_valid": identity_valid,
         "mount": mount,
         "volume_serial": serial_hex,
         "label": label,

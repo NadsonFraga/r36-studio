@@ -903,19 +903,27 @@ class BackupManagerService:
         if not selected_modules and not selected_consoles:
             raise ValueError("Selecione pelo menos um módulo ou console para restaurar.")
 
-        # Media-session guard: abort with MediaMismatchError (HTTP 409) if SD card was swapped
+        # Media-session guard (fail-closed): abort with MediaMismatchError (HTTP 409) if identity missing or swapped
         if expected_rom_media_token.strip() and rom_root:
             cur_rom = get_volume_identity(rom_root)
-            if not cur_rom["exists"] or cur_rom["media_token"] != expected_rom_media_token.strip():
+            if (
+                not cur_rom["exists"]
+                or not cur_rom.get("identity_valid", bool(cur_rom.get("media_token")))
+                or cur_rom["media_token"] != expected_rom_media_token.strip()
+            ):
                 raise MediaMismatchError(
-                    "O cartão SD de destino (ROMs) foi desconectado ou trocado desde a última leitura. "
+                    "O cartão SD de destino (ROMs) foi desconectado, trocado ou teve erro na leitura de identidade. "
                     "Reescaneie o cartão antes de restaurar."
                 )
         if expected_boot_media_token.strip() and boot_root:
             cur_boot = get_volume_identity(boot_root)
-            if not cur_boot["exists"] or cur_boot["media_token"] != expected_boot_media_token.strip():
+            if (
+                not cur_boot["exists"]
+                or not cur_boot.get("identity_valid", bool(cur_boot.get("media_token")))
+                or cur_boot["media_token"] != expected_boot_media_token.strip()
+            ):
                 raise MediaMismatchError(
-                    "A partição BOOT do cartão SD foi desconectada ou trocada desde a última leitura. "
+                    "A partição BOOT do cartão SD foi desconectada, trocada ou teve erro na leitura de identidade. "
                     "Reescaneie o cartão antes de restaurar."
                 )
 
@@ -1030,13 +1038,21 @@ class BackupManagerService:
                 last_media_check = now_m
                 if expected_rom_token and rom_root:
                     cur = get_volume_identity(rom_root)
-                    if not cur["exists"] or cur["media_token"] != expected_rom_token:
+                    if (
+                        not cur["exists"]
+                        or not cur.get("identity_valid", bool(cur.get("media_token")))
+                        or cur["media_token"] != expected_rom_token
+                    ):
                         raise MediaMismatchError(
                             "Cartão SD (ROMs) foi removido ou trocado durante a restauração! Operação interrompida."
                         )
                 if expected_boot_token and boot_root:
                     cur_b = get_volume_identity(boot_root)
-                    if not cur_b["exists"] or cur_b["media_token"] != expected_boot_token:
+                    if (
+                        not cur_b["exists"]
+                        or not cur_b.get("identity_valid", bool(cur_b.get("media_token")))
+                        or cur_b["media_token"] != expected_boot_token
+                    ):
                         raise MediaMismatchError(
                             "Partição BOOT foi removida ou trocada durante a restauração! Operação interrompida."
                         )

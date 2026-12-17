@@ -39,22 +39,31 @@ from r36studio.services.drive_detector import get_volume_identity
 
 ALLOWED_BUS_TYPES = {"USB", "SD", "MMC"}
 FORBIDDEN_BUS_TYPES = {"NVME", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
-CONSOLE_PARTITION_LABELS = {
+BOOT_HANDHELD_LABELS = {
     "BOOT",
-    "EASYROMS",
-    "EEROMS",
-    "EE_ROMS",
     "EMUELEC",
     "ROCKNIX",
     "AMBERELEC",
     "JELOS",
     "PAN4ELEC",
     "UNOFFICIALOS",
-    "STORAGE",
     "DARKOS",
     "ARKOS",
 }
+ROM_HANDHELD_LABELS = {
+    "EASYROMS",
+    "EEROMS",
+    "EE_ROMS",
+}
 CONSOLE_HINT_MBR_TYPES = {0x11, 0x17, 0x83}
+MAX_BOOT_PART_BYTES = 4 * (1024 ** 3)  # Handheld BOOT partitions are <= 4 GiB
+
+SIGNATURE_READ_BYTES = 69632  # 68 KiB (covers FAT/exFAT/NTFS, ext4 @1024, f2fs @1024, BTRFS @0x10040)
+BTRFS_SUPER_OFFSET = 0x10000
+BTRFS_MAGIC = b"_BHRfS_M"
+F2FS_SUPER_MAGIC = 0xF2F52010
+XFS_SUPER_MAGIC = b"XFSB"
+LINUX_UNTOUCHABLE_FS = {"ext4", "btrfs", "f2fs", "xfs"}
 
 GIB = 1024 ** 3
 LARGE_DISK_WARN_BYTES = 256 * GIB
@@ -182,7 +191,8 @@ def evaluate_disk_destructive_risk(disk_info: dict[str, Any]) -> dict[str, Any]:
         reasons.append("Tipo de mídia reportado como disco rígido mecânico (HDD).")
 
     has_ntfs = False
-    has_console_marker = False
+    has_handheld_boot = False
+    has_handheld_companion = False
     for p in parts:
         fs_win = str(p.get("file_system") or "").strip().upper()
         fs_eff = str(p.get("effective_fs") or "").strip().upper()
@@ -191,25 +201,35 @@ def evaluate_disk_destructive_risk(disk_info: dict[str, Any]) -> dict[str, Any]:
             has_ntfs = True
 
         lbl = str(p.get("effective_label") or p.get("label") or "").strip().upper()
+        p_size = int(p.get("size") or 0)
         mbr_t = p.get("mbr_type")
         mbr_int = int(mbr_t) if mbr_t is not None and str(mbr_t) != "" else None
         gpt_t = str(p.get("gpt_type") or "").strip().lower()
-        if (
-            lbl in CONSOLE_PARTITION_LABELS
+
+        is_fat_like = any(x in {"FAT32", "FAT", "FAT16", "FAT12"} for x in (fs_win, fs_eff, sig_fs)) or (
+            mbr_int in {0x0B, 0x0C, 0x0E}
+        )
+        if lbl in BOOT_HANDHELD_LABELS and (p_size <= MAX_BOOT_PART_BYTES) and (is_fat_like or lbl != "BOOT"):
+            has_handheld_boot = True
+        elif (
+            lbl in ROM_HANDHELD_LABELS
             or (mbr_int is not None and mbr_int in CONSOLE_HINT_MBR_TYPES)
             or gpt_t == GPT_LINUX_FS_GUID
             or fs_eff in {"EXT4", "BTRFS", "F2FS", "XFS"}
             or sig_fs in {"EXT4", "BTRFS", "F2FS", "XFS"}
         ):
-            has_console_marker = True
+            has_handheld_companion = True
 
     if has_ntfs:
         reasons.append("Contém partição NTFS (cartões de console RK3326 não usam NTFS — provável HD/pendrive pessoal).")
 
-    if len(parts) > 0 and not has_console_marker and not has_ntfs:
+    # Coherent handheld layout requires >= 2 partitions pairing a handheld BOOT (<=4 GiB) + ROMs/Linux companion.
+    # Single-partition drives labeled GAMES/BOOT or lone 0x83 Linux drives NEVER bypass extra confirmation!
+    is_coherent_handheld_layout = len(parts) >= 2 and has_handheld_boot and has_handheld_companion
+    if len(parts) > 0 and not is_coherent_handheld_layout and not has_ntfs:
         reasons.append(
-            "Disco USB já particionado sem marcadores de console (BOOT/EASYROMS/Linux) — "
-            "confirme que não é um pendrive ou SSD externo com dados pessoais."
+            "Layout de partições não corresponde a um cartão de console multi-partição (BOOT + Linux/EASYROMS) — "
+            "pode ser um pendrive, disco Linux ou SSD externo com dados pessoais."
         )
 
     return {
@@ -297,7 +317,41 @@ def detect_filesystem_signature(head_bytes: bytes) -> dict[str, Any]:
                 "details": "Superblock Linux ext2/3/4 válido (0xEF53).",
             }
 
-    return {"fs_type": "raw_or_unknown", "label": "", "details": "Nenhum filesystem FAT/exFAT/NTFS/ext4 reconhecido."}
+        # 5. Linux F2FS superblock at offset 1024 (magic 0xF2F52010)
+        f2fs_magic = struct.unpack_from("<I", sb, 0x00)[0]
+        if f2fs_magic == F2FS_SUPER_MAGIC:
+            return {
+                "fs_type": "f2fs",
+                "label": "",
+                "details": "Superblock Linux F2FS válido (0xF2F52010).",
+            }
+
+    # 6. Linux BTRFS superblock at offset 0x10000 (magic "_BHRfS_M" at 0x10040)
+    if len(head_bytes) >= BTRFS_SUPER_OFFSET + 0x12B + 256:
+        bsb = head_bytes[BTRFS_SUPER_OFFSET : BTRFS_SUPER_OFFSET + 0x240]
+        if bsb[0x40:0x48] == BTRFS_MAGIC:
+            sectorsize = struct.unpack_from("<I", bsb, 0x90)[0]
+            nodesize = struct.unpack_from("<I", bsb, 0x94)[0]
+            if sectorsize > 0 and nodesize > 0:
+                vol_label = bsb[0x12B : 0x12B + 256].split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+                return {
+                    "fs_type": "btrfs",
+                    "label": vol_label,
+                    "details": "Superblock Linux BTRFS válido (_BHRfS_M @ 0x10040).",
+                }
+
+    # 7. Linux XFS superblock at offset 0 ("XFSB")
+    if boot_sector[:4] == XFS_SUPER_MAGIC:
+        blk_sz = struct.unpack_from(">I", boot_sector, 4)[0]
+        if blk_sz in {512, 1024, 2048, 4096, 8192, 16384, 32768, 65536}:
+            vol_label = boot_sector[108:120].split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+            return {
+                "fs_type": "xfs",
+                "label": vol_label,
+                "details": "Superblock Linux XFS válido (XFSB).",
+            }
+
+    return {"fs_type": "raw_or_unknown", "label": "", "details": "Nenhum filesystem FAT/exFAT/NTFS/ext4/BTRFS/F2FS/XFS reconhecido."}
 
 
 def _normalize_windows_fs(fs_name: str) -> str:
@@ -336,18 +390,20 @@ def classify_partition(
 
     effective_fs = sig_fs if sig_fs and sig_fs != "raw_or_unknown" else win_fs
 
-    # 1. Legitimate Linux ext4 partition (NEVER unlock/format)
-    if effective_fs == "ext4":
+    # 1. Legitimate Linux partitions (ext4, btrfs, f2fs, xfs — NEVER unlock or format)
+    if effective_fs in LINUX_UNTOUCHABLE_FS:
+        fs_upper = effective_fs.upper()
+        status_name = "healthy_linux_ext4" if effective_fs == "ext4" else f"healthy_linux_{effective_fs}"
         return {
-            "status": "healthy_linux_ext4",
-            "effective_fs": "ext4",
+            "status": status_name,
+            "effective_fs": effective_fs,
             "effective_label": label,
             "can_unlock": False,
             "severity": "info",
-            "badge": "Linux ext4 (Intocável)",
+            "badge": f"Linux {effective_fs if effective_fs == 'ext4' else fs_upper} (Intocável)",
             "explanation": (
-                "Partição Linux ext4 saudável (sistema ArkOS/dArkOS ou STORAGE do ROCKNIX/AmberELEC/EmuELEC). "
-                "O Windows não lê ext4 nativamente — NÃO formate esta partição."
+                f"Partição Linux {fs_upper} saudável (sistema ArkOS/dArkOS ou STORAGE do ROCKNIX/AmberELEC/EmuELEC). "
+                f"O Windows não lê {fs_upper} nativamente — NÃO formate nem altere esta partição."
             ),
             "recommended_action": "none",
         }
@@ -673,10 +729,12 @@ def _inspect_disk_signatures_direct(disk_number: int) -> dict[str, Any]:
     with open(phys_path, "rb", buffering=0) as stream:
         for p in target.get("partitions") or []:
             offset = int(p.get("offset") or 0)
+            part_size = int(p.get("size") or 0)
             sig: dict[str, Any] = {"fs_type": "raw_or_unknown", "label": "", "details": "Offset inválido."}
-            if offset >= 0 and (offset + 2048) <= size_bytes:
+            read_len = min(SIGNATURE_READ_BYTES, max(0, size_bytes - offset), part_size if part_size > 0 else SIGNATURE_READ_BYTES)
+            if offset >= 0 and read_len >= 512:
                 try:
-                    head = _read_sector_aligned(stream, offset, 2048)
+                    head = _read_sector_aligned(stream, offset, read_len)
                     sig = detect_filesystem_signature(head)
                 except OSError as exc:
                     sig = {"fs_type": "raw_or_unknown", "label": "", "details": f"Erro de leitura: {exc}"}
@@ -801,16 +859,17 @@ def _unlock_partition_direct(
             f"(esperado {expected_part_size} B, encontrado {actual_part_size} B). Operação cancelada."
         )
 
-    effective_fs = str(part.get("effective_fs") or "")
+    effective_fs = str(part.get("effective_fs") or "").strip().lower()
     status = str(part.get("status") or "")
-    if effective_fs == "ext4" or status == "healthy_linux_ext4":
+    if effective_fs in LINUX_UNTOUCHABLE_FS or status.startswith("healthy_linux_"):
         raise RuntimeError(
-            "Operação bloqueada: esta partição contém Linux ext4 saudável (ArkOS/ROCKNIX/AmberELEC). "
-            "Não pode ser alterada nem montada com letra no Windows."
+            f"Operação bloqueada: esta partição contém Linux {effective_fs.upper() or 'LINUX'} saudável "
+            "(ArkOS/dArkOS/ROCKNIX/AmberELEC). Não pode ser alterada nem montada com letra no Windows."
         )
-    if not part.get("can_unlock") or effective_fs not in WINDOWS_MOUNTABLE_FS:
+    if effective_fs not in WINDOWS_MOUNTABLE_FS or not part.get("can_unlock"):
         raise RuntimeError(
-            f"Partição {partition_number} não é elegível para destravamento seguro (status={status}, fs={effective_fs})."
+            f"Operação bloqueada (fail-closed): Partição {partition_number} não possui filesystem Windows "
+            f"verificado e elegível para destravamento (status={status}, fs={effective_fs or 'desconhecido'})."
         )
 
     steps_done: list[str] = []
@@ -996,6 +1055,19 @@ class SdPartitionDoctorService:
         expected_part_offset: int = -1,
         expected_part_size: int = -1,
     ) -> dict[str, Any]:
+        # Fail-closed: API callers MUST explicitly pass disk & partition identity (no silent auto-fill)
+        if (
+            not expected_model.strip()
+            or int(expected_size_bytes or 0) <= 0
+            or not expected_disk_fingerprint.strip()
+            or int(expected_part_offset) < 0
+            or int(expected_part_size or 0) <= 0
+        ):
+            raise ValueError(
+                "Trava de segurança (fail-closed): modelo, tamanho, fingerprint do disco e offset/tamanho "
+                "da partição são obrigatórios para destravar uma partição."
+            )
+
         disks = list_external_disks_detailed()
         target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
         if not target:
@@ -1003,28 +1075,33 @@ class SdPartitionDoctorService:
         ok, reason = validate_safe_external_disk(target)
         if not ok:
             raise ValueError(f"Trava de segurança: {reason}")
+
+        actual_fp = str(target.get("disk_fingerprint") or "").strip() or compute_disk_fingerprint(target)
+        if not actual_fp or actual_fp != expected_disk_fingerprint.strip():
+            raise ValueError(
+                f"A identidade/layout do Disco {disk_number} mudou desde a última leitura. Reescaneie antes de destravar."
+            )
+
         part = next(
             (p for p in (target.get("partitions") or []) if int(p["number"]) == int(partition_number)),
             None,
         )
         if not part:
             raise ValueError(f"Partição {partition_number} não encontrada no Disco {disk_number}.")
-
-        eff_model = expected_model.strip() or str(target.get("friendly_name") or "").strip()
-        eff_size = int(expected_size_bytes) if int(expected_size_bytes or 0) > 0 else int(target.get("size_bytes") or 0)
-        eff_fp = expected_disk_fingerprint.strip() or str(target.get("disk_fingerprint") or "")
-        eff_off = int(expected_part_offset) if int(expected_part_offset) >= 0 else int(part.get("offset") or 0)
-        eff_psz = int(expected_part_size) if int(expected_part_size) > 0 else int(part.get("size") or 0)
+        if int(part.get("offset") or -1) != int(expected_part_offset) or int(part.get("size") or 0) != int(expected_part_size):
+            raise ValueError(
+                f"Offset ou tamanho da Partição {partition_number} divergem da última inspeção. Reescaneie antes de destravar."
+            )
 
         cli = [
             "--mode", "unlock",
             "--disk", str(int(disk_number)),
             "--partition", str(int(partition_number)),
-            "--expected-model", eff_model,
-            "--expected-size", str(eff_size),
-            "--expected-fingerprint", eff_fp,
-            "--expected-part-offset", str(eff_off),
-            "--expected-part-size", str(eff_psz),
+            "--expected-model", expected_model.strip(),
+            "--expected-size", str(int(expected_size_bytes)),
+            "--expected-fingerprint", expected_disk_fingerprint.strip(),
+            "--expected-part-offset", str(int(expected_part_offset)),
+            "--expected-part-size", str(int(expected_part_size)),
         ]
         return _run_elevated_action(cli, timeout_sec=45.0)
 
@@ -1037,6 +1114,16 @@ class SdPartitionDoctorService:
         confirm_risky_disk: bool = False,
         confirmation_phrase: str = "",
     ) -> dict[str, Any]:
+        # Fail-closed: require full explicit disk identity before running any destructive diskpart clean
+        if (
+            not expected_model.strip()
+            or int(expected_size_bytes or 0) <= 0
+            or not expected_disk_fingerprint.strip()
+        ):
+            raise ValueError(
+                "Trava de segurança (fail-closed): modelo, tamanho exato e fingerprint do disco são obrigatórios "
+                "para executar diskpart clean."
+            )
         disks = list_external_disks_detailed()
         target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
         if not target:
@@ -1044,10 +1131,14 @@ class SdPartitionDoctorService:
         ok, reason = validate_safe_external_disk(target)
         if not ok:
             raise ValueError(f"Trava de segurança: {reason}")
-        if not expected_model.strip() or int(expected_size_bytes) <= 0:
-            raise ValueError("Confirmação explícita do modelo e tamanho exato do disco é obrigatória.")
-        actual_fp = str(target.get("disk_fingerprint") or "") or compute_disk_fingerprint(target)
-        if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+        actual_model = str(target.get("friendly_name") or "").strip()
+        actual_size = int(target.get("size_bytes") or 0)
+        actual_fp = str(target.get("disk_fingerprint") or "").strip() or compute_disk_fingerprint(target)
+        if not actual_model or actual_model != expected_model.strip():
+            raise ValueError(f"Modelo do Disco {disk_number} não confere ou está indisponível. Reescaneie.")
+        if actual_size <= 0 or actual_size != int(expected_size_bytes):
+            raise ValueError(f"Tamanho do Disco {disk_number} não confere. Reescaneie.")
+        if not actual_fp or actual_fp != expected_disk_fingerprint.strip():
             raise ValueError(
                 f"A identidade/layout do Disco {disk_number} mudou desde a última leitura. Reescaneie antes de limpar."
             )
@@ -1064,7 +1155,7 @@ class SdPartitionDoctorService:
             "--disk", str(int(disk_number)),
             "--expected-model", expected_model.strip(),
             "--expected-size", str(int(expected_size_bytes)),
-            "--expected-fingerprint", expected_disk_fingerprint.strip() or actual_fp,
+            "--expected-fingerprint", expected_disk_fingerprint.strip(),
         ]
         if confirm_risky_disk:
             cli.append("--confirm-risky")

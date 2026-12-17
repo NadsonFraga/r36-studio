@@ -1252,6 +1252,11 @@ class OsFlasherService:
         expected_size_bytes: int = 0,
         expected_disk_fingerprint: str = "",
     ) -> dict[str, Any]:
+        if not expected_model.strip() or int(expected_size_bytes or 0) <= 0 or not expected_disk_fingerprint.strip():
+            raise ValueError(
+                "Trava de segurança (fail-closed): modelo, tamanho exato e fingerprint do disco são obrigatórios "
+                "para criar cópia do sistema."
+            )
         disks = list_removable_disks()
         target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
         if not target or not is_disk_safe_removable(target):
@@ -1262,15 +1267,15 @@ class OsFlasherService:
         actual_model = str(target.get("friendly_name") or "").strip()
         actual_size = int(target.get("size_bytes") or 0)
         actual_fp = str(target.get("disk_fingerprint") or "") or compute_disk_fingerprint(target)
-        if expected_model.strip() and actual_model != expected_model.strip():
+        if not actual_model or actual_model != expected_model.strip():
             raise ValueError(
                 f"Modelo do Disco {disk_number} mudou (esperado '{expected_model}', encontrado '{actual_model}')."
             )
-        if expected_size_bytes > 0 and actual_size != int(expected_size_bytes):
+        if actual_size <= 0 or actual_size != int(expected_size_bytes):
             raise ValueError(
                 f"Tamanho do Disco {disk_number} mudou (esperado {expected_size_bytes} B, encontrado {actual_size} B)."
             )
-        if expected_disk_fingerprint.strip() and actual_fp != expected_disk_fingerprint.strip():
+        if not actual_fp or actual_fp != expected_disk_fingerprint.strip():
             raise ValueError(
                 f"Identidade do Disco {disk_number} mudou desde a última leitura. Reescaneie antes de iniciar."
             )

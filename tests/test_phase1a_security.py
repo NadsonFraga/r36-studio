@@ -548,3 +548,221 @@ def test_drives_watch_changes_signature_when_same_letter_gets_different_volume_s
     assert w1["mounts"] == w2["mounts"] == ["E:\\"]
     assert w1["signature"] != w2["signature"]
     assert w1["rom_media_token"] != w2["rom_media_token"]
+
+
+def _make_btrfs_head(label: str = "ROOTFS") -> bytes:
+    buf = bytearray(doc.SIGNATURE_READ_BYTES)
+    off = doc.BTRFS_SUPER_OFFSET
+    buf[off + 0x40 : off + 0x48] = doc.BTRFS_MAGIC
+    import struct
+    struct.pack_into("<I", buf, off + 0x90, 4096)   # sectorsize
+    struct.pack_into("<I", buf, off + 0x94, 16384)  # nodesize
+    raw_lbl = label.encode("utf-8")[:255]
+    buf[off + 0x12B : off + 0x12B + len(raw_lbl)] = raw_lbl
+    return bytes(buf)
+
+
+def test_btrfs_f2fs_xfs_and_unknown_filesystems_are_blocked_from_unlock(monkeypatch: pytest.MonkeyPatch) -> None:
+    import struct
+
+    # 1. dArkOS BTRFS ROOTFS (magic at 0x10040) -> detected and strictly untouchable
+    btrfs_sig = doc.detect_filesystem_signature(_make_btrfs_head("ROOTFS"))
+    assert btrfs_sig["fs_type"] == "btrfs"
+    assert btrfs_sig["label"] == "ROOTFS"
+    cls_btrfs = doc.classify_partition(
+        {"number": 2, "drive_letter": "", "mbr_type": 0x83, "gpt_type": "", "file_system": ""},
+        "MBR",
+        detected_sig=btrfs_sig,
+    )
+    assert cls_btrfs["status"] == "healthy_linux_btrfs"
+    assert cls_btrfs["can_unlock"] is False
+
+    # 2. EXFAT boot sector + stale BTRFS at 0x10040 -> still prioritizes EXFAT
+    stale_btrfs_with_exfat = bytearray(_make_btrfs_head("OLD_BTRFS"))
+    stale_btrfs_with_exfat[3:11] = b"EXFAT   "
+    stale_btrfs_with_exfat[510:512] = b"\x55\xaa"
+    assert doc.detect_filesystem_signature(bytes(stale_btrfs_with_exfat))["fs_type"] == "exfat"
+
+    # 3. F2FS & XFS detected and blocked
+    f2fs_buf = bytearray(2048)
+    struct.pack_into("<I", f2fs_buf, 1024, doc.F2FS_SUPER_MAGIC)
+    assert doc.detect_filesystem_signature(bytes(f2fs_buf))["fs_type"] == "f2fs"
+
+    xfs_buf = bytearray(512)
+    xfs_buf[0:4] = b"XFSB"
+    struct.pack_into(">I", xfs_buf, 4, 4096)
+    assert doc.detect_filesystem_signature(bytes(xfs_buf))["fs_type"] == "xfs"
+
+    # 4. _unlock_partition_direct MUST refuse BTRFS AND raw_or_unknown before calling diskpart
+    fake_disk = _sample_usb_sd()
+    fake_disk["partitions"] = [
+        {
+            "number": 2,
+            "offset": 100 * 1024**2,
+            "size": 10 * doc.GIB,
+            "status": "healthy_linux_btrfs",
+            "effective_fs": "btrfs",
+            "can_unlock": False,
+        },
+        {
+            "number": 3,
+            "offset": 11 * doc.GIB,
+            "size": 30 * doc.GIB,
+            "status": "corrupted_or_unformatted_roms",
+            "effective_fs": "raw",
+            "can_unlock": False,
+        },
+    ]
+    monkeypatch.setattr(doc, "_inspect_disk_signatures_direct", lambda _n: fake_disk)
+    calls: list[str] = []
+    monkeypatch.setattr(doc, "_run_diskpart_script", lambda s: (calls.append(s), (0, "OK", ""))[1])
+
+    with pytest.raises(RuntimeError, match="BTRFS"):
+        doc._unlock_partition_direct(1, 2)
+    with pytest.raises(RuntimeError, match="fail-closed"):
+        doc._unlock_partition_direct(1, 3)
+    assert calls == []
+
+
+def test_direct_api_calls_fail_closed_when_identity_missing_empty_or_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from r36studio.api import server as srv_mod
+
+    fake_sd = _sample_usb_sd()
+    monkeypatch.setattr(doc, "list_external_disks_detailed", lambda: [fake_sd])
+    monkeypatch.setattr(flasher_mod, "list_removable_disks", lambda: [fake_sd])
+    uac_called: list[Any] = []
+    monkeypatch.setattr(doc, "_run_elevated_action", lambda *a, **k: (uac_called.append(a), {"ok": True})[1])
+
+    client = TestClient(create_app())
+
+    # 1. Direct API clean-disk without expected_disk_fingerprint -> 400 (fail-closed)
+    r_clean = client.post(
+        "/api/sd-doctor/clean-disk",
+        json={
+            "disk_number": 1,
+            "expected_model": fake_sd["friendly_name"],
+            "expected_size_bytes": fake_sd["size_bytes"],
+            "expected_disk_fingerprint": "",
+        },
+    )
+    assert r_clean.status_code == 400
+
+    # 2. Direct API unlock-partition without explicit identity/offset/size -> 400 (fail-closed)
+    r_unlock = client.post(
+        "/api/sd-doctor/unlock-partition",
+        json={"disk_number": 1, "partition_number": 3},
+    )
+    assert r_unlock.status_code == 400
+
+    # 3. Direct API snapshot without fingerprint -> 400 (fail-closed)
+    r_snap = client.post("/api/os/snapshot", json={"disk_number": 1})
+    assert r_snap.status_code == 400
+    assert uac_called == []
+
+    # 4. Direct API backup/restore, inject-dtb, and external apply-changes without media_token -> 409 (fail-closed)
+    bkp = tmp_path / "Bkp"
+    (bkp / "bios").mkdir(parents=True)
+    (bkp / "bios" / "a.bin").write_bytes(b"A")
+    dst_roms = tmp_path / "ROMS"
+    dst_roms.mkdir()
+    dst_boot = tmp_path / "BOOT"
+    dst_boot.mkdir()
+    (dst_boot / "boot.ini").write_text("boot", encoding="utf-8")
+    dtb_bkp = tmp_path / "dtb_bkp"
+    dtb_bkp.mkdir()
+    (dtb_bkp / "rf3536k3ka.dtb").write_bytes(b"DTB")
+
+    assert client.post(
+        "/api/backup/restore",
+        json={"source_path": str(bkp), "rom_root": str(dst_roms), "modules": ["bios"]},
+    ).status_code == 409
+
+    assert client.post(
+        "/api/os/flashers/inject-dtb",
+        json={"dtb_backup_dir": str(dtb_bkp), "boot_root": str(dst_boot), "allow_mismatch": True},
+    ).status_code == 409
+
+    assert client.post(
+        "/api/library/apply-changes",
+        json={"rom_root": "Z:\\EASYROMS", "changes": []},
+    ).status_code == 409
+
+    # 5. Unreadable volume serial (identity_valid=False) -> MUST fail closed with 409
+    monkeypatch.setattr(
+        srv_mod,
+        "get_volume_identity",
+        lambda _p: {
+            "exists": True,
+            "identity_valid": False,
+            "mount": "E:\\",
+            "volume_serial": "",
+            "label": "EASYROMS",
+            "fstype": "exFAT",
+            "total_bytes": 50 * doc.GIB,
+            "media_token": "",
+        },
+    )
+    assert client.post(
+        "/api/backup/restore",
+        json={
+            "source_path": str(bkp),
+            "rom_root": str(dst_roms),
+            "modules": ["bios"],
+            "expected_rom_media_token": "NOSERIAL:0:EASYROMS",
+        },
+    ).status_code == 409
+
+
+def test_risky_disk_no_false_negatives_for_games_boot_or_lone_0x83_linux_drives() -> None:
+    def _single_part_usb(label: str, mbr_type: int = 0x0C, fs: str = "FAT32", size_gib: int = 64) -> dict[str, Any]:
+        return {
+            "disk_number": 2,
+            "friendly_name": "USB Drive",
+            "bus_type": "USB",
+            "media_type": "Unspecified",
+            "size_bytes": size_gib * doc.GIB,
+            "is_system": False,
+            "is_boot": False,
+            "drive_letters": ["F:"] if fs else [],
+            "partitions": [
+                {
+                    "number": 1,
+                    "offset": 1024 * 1024,
+                    "size": size_gib * doc.GIB - 1024 * 1024,
+                    "drive_letter": "F:" if fs else "",
+                    "mbr_type": mbr_type,
+                    "gpt_type": "",
+                    "file_system": fs,
+                    "label": label,
+                }
+            ],
+        }
+
+    # Pendrive labeled GAMES -> MUST require extra confirmation
+    assert doc.evaluate_disk_destructive_risk(_single_part_usb("GAMES"))["requires_extra_confirmation"] is True
+    # Pendrive labeled BOOT -> MUST require extra confirmation
+    assert doc.evaluate_disk_destructive_risk(_single_part_usb("BOOT"))["requires_extra_confirmation"] is True
+    # Linux USB drive with single 0x83 partition -> MUST require extra confirmation
+    assert doc.evaluate_disk_destructive_risk(_single_part_usb("", mbr_type=0x83, fs="", size_gib=120))["requires_extra_confirmation"] is True
+    # 2-partition USB where "BOOT" is 50 GiB (not a handheld boot partition) -> MUST require extra confirmation
+    oversized_boot = {
+        "disk_number": 2,
+        "friendly_name": "USB SSD",
+        "bus_type": "USB",
+        "media_type": "Unspecified",
+        "size_bytes": 120 * doc.GIB,
+        "is_system": False,
+        "is_boot": False,
+        "drive_letters": ["F:"],
+        "partitions": [
+            {"number": 1, "offset": 1024 * 1024, "size": 50 * doc.GIB, "mbr_type": 0x0C, "file_system": "FAT32", "label": "BOOT"},
+            {"number": 2, "offset": 51 * doc.GIB, "size": 60 * doc.GIB, "mbr_type": 0x83, "file_system": "", "label": ""},
+        ],
+    }
+    assert doc.evaluate_disk_destructive_risk(oversized_boot)["requires_extra_confirmation"] is True
+
+    # Genuine multi-partition handheld SD (BOOT FAT32 100MB + EASYROMS, <=256 GiB) -> low risk
+    assert doc.evaluate_disk_destructive_risk(_sample_usb_sd(size_bytes=59 * doc.GIB))["requires_extra_confirmation"] is False
+

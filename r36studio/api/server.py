@@ -699,15 +699,43 @@ def create_app() -> FastAPI:
             "results": results,
         }
 
-    @app.post("/api/library/apply-changes")
-    def apply_library_changes(req: ApplyChangesRequest) -> dict[str, Any]:
-        if req.expected_rom_media_token.strip():
-            cur = get_volume_identity(req.rom_root)
-            if not cur["exists"] or cur["media_token"] != req.expected_rom_media_token.strip():
+    def _assert_media_token(
+        path_str: str,
+        expected_token: str,
+        *,
+        required: bool,
+        label: str,
+    ) -> None:
+        tok = (expected_token or "").strip()
+        if required and not tok:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Trava de segurança (fail-closed): token de identidade da mídia ({label}) é obrigatório. Reescaneie o cartão SD.",
+            )
+        if tok or required:
+            cur = get_volume_identity(path_str)
+            if (
+                not cur.get("exists")
+                or not cur.get("identity_valid", bool(cur.get("media_token")))
+                or not cur.get("media_token")
+                or cur["media_token"] != tok
+            ):
                 raise HTTPException(
                     status_code=409,
-                    detail="O cartão SD foi desconectado ou trocado desde a última leitura. Reescaneie antes de aplicar alterações.",
+                    detail=f"A mídia ({label}) foi desconectada, trocada ou não pôde ter sua identidade verificada. Reescaneie antes de continuar.",
                 )
+
+    @app.post("/api/library/apply-changes")
+    def apply_library_changes(req: ApplyChangesRequest) -> dict[str, Any]:
+        rom_drive = Path(req.rom_root).drive.upper()
+        sys_drive = (Path.home().drive or "C:").upper()
+        is_external_drive = bool(rom_drive) and rom_drive != sys_drive
+        _assert_media_token(
+            req.rom_root,
+            req.expected_rom_media_token,
+            required=is_external_drive,
+            label="ROMs",
+        )
         applied = 0
         failed = 0
         results: list[dict[str, Any]] = []
@@ -1036,6 +1064,21 @@ def create_app() -> FastAPI:
 
     @app.post("/api/backup/restore")
     def start_restore(req: BackupRestoreRequest) -> dict[str, Any]:
+        mods_low = {m.lower() for m in (req.modules or [])}
+        if req.rom_root:
+            _assert_media_token(
+                req.rom_root,
+                req.expected_rom_media_token,
+                required=True,
+                label="ROMs",
+            )
+        if req.boot_root and any(m in mods_low for m in ("dtb", "boot")):
+            _assert_media_token(
+                req.boot_root,
+                req.expected_boot_media_token,
+                required=True,
+                label="BOOT",
+            )
         try:
             return backup_manager.start_restore_job(
                 source_path=req.source_path,
@@ -1167,13 +1210,12 @@ def create_app() -> FastAPI:
 
     @app.post("/api/os/flashers/inject-dtb")
     def inject_assisted_dtb(req: OsFlasherInjectDtbRequest) -> dict[str, Any]:
-        if req.expected_boot_media_token.strip():
-            cur = get_volume_identity(req.boot_root)
-            if not cur["exists"] or cur["media_token"] != req.expected_boot_media_token.strip():
-                raise HTTPException(
-                    status_code=409,
-                    detail="A partição BOOT foi desconectada ou trocada desde a última leitura. Reescaneie antes de injetar o DTB.",
-                )
+        _assert_media_token(
+            req.boot_root,
+            req.expected_boot_media_token,
+            required=True,
+            label="BOOT",
+        )
         try:
             return assisted_flasher.inject_dtb_into_boot(
                 dtb_backup_dir=req.dtb_backup_dir,
