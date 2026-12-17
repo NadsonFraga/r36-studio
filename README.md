@@ -58,7 +58,14 @@ python -m venv .venv
 
 Optional CLI flags:
 - `--browser`: Opens R36Studio in your default web browser instead of the native desktop WebView window.
+- `--restart`: Closes any running R36Studio instance before launching a fresh window.
 - `--port 8765`: Choose a specific local API port.
+
+To create a standardized Windows Desktop shortcut (windowless `pythonw.exe` + `--restart` + app icon):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\create_desktop_shortcut.ps1
+```
 
 ## Running Tests
 

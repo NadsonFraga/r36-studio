@@ -229,12 +229,26 @@ function showToast(message) {
 }
 
 async function api(path, options = {}) {
-  const resp = await fetch(path, options);
+  const fetchOpts = { ...options };
+  if (typeof fetchOpts.body === "string") {
+    const hdrs = { ...(fetchOpts.headers || {}) };
+    if (!Object.keys(hdrs).some((k) => k.toLowerCase() === "content-type")) {
+      hdrs["Content-Type"] = "application/json";
+    }
+    fetchOpts.headers = hdrs;
+  }
+  const resp = await fetch(path, fetchOpts);
   if (!resp.ok) {
     let detail = resp.statusText;
     try {
       const err = await resp.json();
-      detail = err.detail || detail;
+      if (typeof err.detail === "string") {
+        detail = err.detail;
+      } else if (Array.isArray(err.detail)) {
+        detail = err.detail.map((e) => e?.msg || JSON.stringify(e)).join("; ");
+      } else if (err.detail) {
+        detail = JSON.stringify(err.detail);
+      }
     } catch {}
     throw new Error(detail);
   }

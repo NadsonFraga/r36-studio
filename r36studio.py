@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.wintypes
+import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -14,10 +16,92 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Optional
 
+import psutil
 import uvicorn
 
 from r36studio.api.server import create_app
 from r36studio.paths import get_web_dir
+
+PID_FILE = Path(tempfile.gettempdir()) / "r36studio.pid"
+
+
+def _ensure_stdio_for_windowless_python() -> None:
+    """Prevent uvicorn/logging crashes when launched via pythonw.exe (where stdout/stderr are None)."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+def _get_ancestor_pids(pid: int) -> set[int]:
+    """Return pid and all of its parent/ancestor PIDs (critical for Windows venv pythonw.exe stub)."""
+    ancestors: set[int] = {pid}
+    try:
+        proc = psutil.Process(pid)
+        for parent in proc.parents():
+            ancestors.add(parent.pid)
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        pass
+    return ancestors
+
+
+def _is_r36studio_process(proc: psutil.Process, excluded_pids: set[int]) -> bool:
+    if proc.pid in excluded_pids:
+        return False
+    try:
+        name = (proc.name() or "").lower()
+        if name not in {"python.exe", "pythonw.exe", "r36studio.exe"}:
+            return False
+        cmdline = proc.cmdline()
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        return False
+    joined = " ".join(cmdline).lower()
+    if "r36studio.py" not in joined:
+        return False
+    # Never kill internal UAC read-only ext4 helper calls
+    if "--read-linux-ext4" in joined:
+        return False
+    return True
+
+
+def _terminate_previous_instances() -> int:
+    """Gracefully terminate any previously running R36Studio desktop instance before restarting."""
+    excluded_pids = _get_ancestor_pids(os.getpid())
+    targets: dict[int, psutil.Process] = {}
+
+    if PID_FILE.is_file():
+        try:
+            old_pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            if old_pid not in excluded_pids and psutil.pid_exists(old_pid):
+                proc = psutil.Process(old_pid)
+                if _is_r36studio_process(proc, excluded_pids):
+                    targets[old_pid] = proc
+        except Exception:
+            pass
+
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            if _is_r36studio_process(proc, excluded_pids):
+                targets[proc.pid] = proc
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+
+    if not targets:
+        return 0
+
+    for proc in targets.values():
+        try:
+            proc.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+    _, alive = psutil.wait_procs(list(targets.values()), timeout=3.0)
+    for proc in alive:
+        try:
+            proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    return len(targets)
 
 
 def _get_windows_work_area() -> Optional[tuple[int, int]]:
@@ -131,6 +215,11 @@ def main() -> None:
         action="store_true",
         help="Open R36Studio in the default web browser instead of PyWebView",
     )
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Close any running R36Studio instance before starting a fresh one",
+    )
     parser.add_argument("--debug", action="store_true", help="Enable WebView DevTools")
     parser.add_argument("--read-linux-ext4", default="", help="Internal read-only ext4 helper mode")
     parser.add_argument("--out", default="", help="Output JSON path for ext4 helper")
@@ -150,11 +239,28 @@ def main() -> None:
             sys.exit(1)
         return
 
+    _ensure_stdio_for_windowless_python()
+
+    if args.restart:
+        _terminate_previous_instances()
+
+    try:
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
     port = _find_free_port(args.port)
     url = f"http://127.0.0.1:{port}"
     app = create_app()
 
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    is_windowless = Path(sys.executable).name.lower() == "pythonw.exe"
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        log_config=None if is_windowless else uvicorn.config.LOGGING_CONFIG,
+    )
     server = uvicorn.Server(config)
 
     server_thread = threading.Thread(target=server.run, daemon=True)
@@ -207,6 +313,11 @@ def main() -> None:
             pass
     finally:
         server.should_exit = True
+        try:
+            if PID_FILE.is_file() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                PID_FILE.unlink()
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
