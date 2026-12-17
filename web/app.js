@@ -1346,21 +1346,41 @@ function renderOsTab() {
 
       let releaseHtml = "";
       if (rel) {
-        const assetsHtml = rel.assets?.length
-          ? rel.assets
-              .slice(0, 6)
-              .map(
-                (a) => `
-              <div class="os-asset-row">
-                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><code>${escapeHtml(a.name)}</code> · ${formatBytes(a.size_bytes)}</span>
-                <div style="display:flex; gap:6px; flex-shrink:0;">
-                  ${a.is_image ? `<button class="btn btn-white btn-sm" data-os-dl-url="${escapeHtml(a.download_url)}" data-os-dl-name="${escapeHtml(a.name)}">Baixar no App</button>` : ""}
-                  <button class="btn btn-surface btn-sm" data-open-url="${escapeHtml(a.download_url)}">Navegador ↗</button>
-                </div>
-              </div>`
-              )
-              .join("")
-          : `<div class="small muted">Nenhum arquivo anexado na última release.</div>`;
+        const repoKey = (os.github_repo || "").toLowerCase();
+        const groups = Array.isArray(rel.asset_groups) && rel.asset_groups.length
+          ? rel.asset_groups
+          : (rel.assets || []).map((a) => ({
+              base_name: a.name,
+              is_image: !!a.is_image,
+              is_multipart: false,
+              part_count: 1,
+              total_size_bytes: a.size_bytes || 0,
+              parts: [{ part_number: 1, name: a.name, size_bytes: a.size_bytes || 0, download_url: a.download_url }],
+            }));
+
+        const assetsHtml = groups.length
+          ? `<div class="stack-sm" style="${groups.length > 6 ? "max-height:280px; overflow-y:auto; padding-right:4px;" : ""}">` +
+            groups
+              .map((g, gIdx) => {
+                const firstUrl = g.parts?.[0]?.download_url || rel.release_url || "";
+                const partsBadge = g.is_multipart ? ` · <strong>${g.part_count} partes</strong>` : "";
+                const dlBtn = g.is_image
+                  ? g.is_multipart
+                    ? `<button class="btn btn-white btn-sm" data-os-bundle-repo="${escapeHtml(repoKey)}" data-os-bundle-idx="${gIdx}">Baixar no App (${g.part_count} partes)</button>`
+                    : `<button class="btn btn-white btn-sm" data-os-dl-url="${escapeHtml(firstUrl)}" data-os-dl-name="${escapeHtml(g.base_name)}">Baixar no App</button>`
+                  : "";
+                return `
+                  <div class="os-asset-row">
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><code>${escapeHtml(g.base_name)}</code> · ${formatBytes(g.total_size_bytes)}${partsBadge}</span>
+                    <div style="display:flex; gap:6px; flex-shrink:0;">
+                      ${dlBtn}
+                      ${firstUrl ? `<button class="btn btn-surface btn-sm" data-open-url="${escapeHtml(g.is_multipart ? (rel.release_url || firstUrl) : firstUrl)}">${g.is_multipart ? "Release ↗" : "Navegador ↗"}</button>` : ""}
+                    </div>
+                  </div>`;
+              })
+              .join("") +
+            `</div>`
+          : `<div class="small muted">Nenhum arquivo anexado na última release (clique em Ver no GitHub para links externos).</div>`;
 
         releaseHtml = `
           <div class="os-release-box">
@@ -1401,6 +1421,11 @@ function renderOsTab() {
   });
   container.querySelectorAll("[data-os-dl-url]").forEach((btn) => {
     btn.addEventListener("click", () => startOsImageDownload(btn.dataset.osDlUrl, btn.dataset.osDlName));
+  });
+  container.querySelectorAll("[data-os-bundle-repo]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      startOsBundleDownload(btn.dataset.osBundleRepo, Number(btn.dataset.osBundleIdx))
+    );
   });
   container.querySelectorAll("[data-fetch-rel]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1686,6 +1711,35 @@ async function startOsImageDownload(url, filename) {
     ensureOsJobsPolling();
   } catch (err) {
     showToast(`Erro ao baixar imagem: ${err.message}`);
+  }
+}
+
+async function startOsBundleDownload(repoKey, groupIdx) {
+  const rel = state.osReleases[repoKey];
+  const group = rel?.asset_groups?.[groupIdx];
+  if (!group || !group.parts?.length) {
+    showToast("Grupo de download não encontrado. Atualize a release e tente novamente.");
+    return;
+  }
+  try {
+    await api("/api/os/download-bundle", {
+      method: "POST",
+      body: JSON.stringify({
+        bundle_name: group.base_name,
+        parts: group.parts.map((p) => ({
+          url: p.download_url,
+          filename: p.name,
+          size_bytes: p.size_bytes || 0,
+        })),
+        auto_extract: true,
+        delete_parts_after_extract: true,
+      }),
+    });
+    showToast(`Baixando ${group.base_name} (${group.part_count} partes)...`);
+    await pollOsJobs();
+    ensureOsJobsPolling();
+  } catch (err) {
+    showToast(`Erro ao baixar partes: ${err.message}`);
   }
 }
 

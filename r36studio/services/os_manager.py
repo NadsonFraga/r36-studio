@@ -18,6 +18,94 @@ GITHUB_REPO_RE = re.compile(
 )
 RELEASE_CACHE_TTL = 3600  # 1 hour
 IMAGE_ASSET_EXTS = (".img.xz", ".img.gz", ".img.zip", ".img", ".xz", ".gz", ".zip", ".7z")
+MULTIPART_ASSET_RE = re.compile(
+    r"^(?P<base>.+?\.(?:7z|zip|rar|xz|gz|img))\.(?P<part>\d{3})$",
+    re.IGNORECASE,
+)
+
+
+def is_image_asset_name(name: str) -> bool:
+    low = (name or "").strip().lower()
+    if not low:
+        return False
+    if low.endswith(IMAGE_ASSET_EXTS):
+        return True
+    return bool(MULTIPART_ASSET_RE.match(low))
+
+
+def group_release_assets(assets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group split archive volumes (.7z.001/.002) into single downloadable bundles while preserving single assets."""
+    multi_map: dict[str, dict[str, Any]] = {}
+    groups: list[dict[str, Any]] = []
+
+    for asset in assets or []:
+        name = str(asset.get("name") or "")
+        m = MULTIPART_ASSET_RE.match(name)
+        if m:
+            base = m.group("base")
+            part_num = int(m.group("part"))
+            key = base.lower()
+            entry = multi_map.get(key)
+            if not entry:
+                entry = {
+                    "base_name": base,
+                    "is_image": True,
+                    "is_multipart": True,
+                    "parts": [],
+                }
+                multi_map[key] = entry
+            entry["parts"].append({
+                "part_number": part_num,
+                "name": name,
+                "size_bytes": int(asset.get("size_bytes") or 0),
+                "download_url": str(asset.get("download_url") or ""),
+            })
+        else:
+            groups.append({
+                "base_name": name,
+                "is_image": bool(asset.get("is_image")),
+                "is_multipart": False,
+                "part_count": 1,
+                "total_size_bytes": int(asset.get("size_bytes") or 0),
+                "parts": [
+                    {
+                        "part_number": 1,
+                        "name": name,
+                        "size_bytes": int(asset.get("size_bytes") or 0),
+                        "download_url": str(asset.get("download_url") or ""),
+                    }
+                ],
+            })
+
+    for entry in multi_map.values():
+        entry["parts"].sort(key=lambda p: p["part_number"])
+        entry["part_count"] = len(entry["parts"])
+        entry["total_size_bytes"] = sum(p["size_bytes"] for p in entry["parts"])
+        groups.append(entry)
+
+    groups.sort(key=lambda g: (not g["is_image"], g["base_name"].lower()))
+    return groups
+
+
+def _release_has_image_assets(rel_data: Optional[dict[str, Any]]) -> bool:
+    if not rel_data:
+        return False
+    return any(is_image_asset_name(str(a.get("name") or "")) for a in (rel_data.get("assets") or []))
+
+
+def select_best_release_with_images(
+    latest_rel: Optional[dict[str, Any]],
+    recent_releases: list[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """Prefer latest release if it has OS image assets; otherwise fall back to newest release with images."""
+    if _release_has_image_assets(latest_rel):
+        return latest_rel
+    for rel in recent_releases or []:
+        if rel.get("draft"):
+            continue
+        if _release_has_image_assets(rel):
+            return rel
+    return latest_rel or (recent_releases[0] if recent_releases else None)
 
 
 def parse_github_repo(url_or_slug: str) -> Optional[str]:
@@ -143,10 +231,11 @@ class OsManagerService:
             rel_resp = client.get(f"https://api.github.com/repos/{repo}/releases/latest")
             if rel_resp.status_code == 200:
                 rel_data = rel_resp.json()
-            else:
-                list_resp = client.get(f"https://api.github.com/repos/{repo}/releases?per_page=1")
-                if list_resp.status_code == 200 and list_resp.json():
-                    rel_data = list_resp.json()[0]
+
+            if not _release_has_image_assets(rel_data):
+                list_resp = client.get(f"https://api.github.com/repos/{repo}/releases?per_page=8")
+                if list_resp.status_code == 200 and isinstance(list_resp.json(), list):
+                    rel_data = select_best_release_with_images(rel_data, list_resp.json())
 
         assets: list[dict[str, Any]] = []
         if rel_data:
@@ -157,10 +246,11 @@ class OsManagerService:
                         "name": name,
                         "size_bytes": int(a.get("size") or 0),
                         "download_url": str(a.get("browser_download_url") or ""),
-                        "is_image": name.lower().endswith(IMAGE_ASSET_EXTS),
+                        "is_image": is_image_asset_name(name),
                     }
                 )
             assets.sort(key=lambda x: (not x["is_image"], x["name"].lower()))
+        asset_groups = group_release_assets(assets)
 
         result = {
             "repo": repo,
@@ -174,6 +264,7 @@ class OsManagerService:
             "published_at": str(rel_data.get("published_at") or "")[:10] if rel_data else "",
             "release_url": str(rel_data.get("html_url") or "") if rel_data else "",
             "assets": assets,
+            "asset_groups": asset_groups,
         }
 
         cache[repo.lower()] = {"_fetched_at": time.time(), "data": result}

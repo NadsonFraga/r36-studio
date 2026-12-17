@@ -16,6 +16,7 @@ import ctypes.wintypes
 import gzip
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,195 @@ INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 REMOVABLE_BUS_TYPES = {"USB", "SD", "MMC"}
 FORBIDDEN_BUS_TYPES = {"NVME", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
+EXTRACTION_MARGIN_BYTES = 1 * (1024 ** 3)  # Mandatory +1 GiB safety margin before 7z extraction
+EXTRACTED_IMAGE_EXTS = (".img.xz", ".img.gz", ".img", ".xz", ".gz", ".zip")
+
+
+def find_7zip_executable() -> Optional[Path]:
+    """Locate 7z.exe on Windows (PATH or standard install directories)."""
+    from_path = shutil.which("7z") or shutil.which("7z.exe")
+    if from_path:
+        return Path(from_path)
+    candidates = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "7-Zip" / "7z.exe",
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "7-Zip" / "7z.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "7-Zip" / "7z.exe",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def parse_7z_slt_entries(slt_output: str) -> list[dict[str, Any]]:
+    """Parse `7z l -slt` technical listing into file entries with exact uncompressed byte sizes."""
+    entries: list[dict[str, Any]] = []
+    # Technical listing starts after the '----------' separator
+    parts = slt_output.split("----------", 1)
+    body = parts[1] if len(parts) == 2 else slt_output
+
+    current: dict[str, str] = {}
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current.get("Path"):
+                is_folder = current.get("Folder", "-") == "+"
+                size_str = current.get("Size", "0").strip()
+                size_val = int(size_str) if size_str.isdigit() else 0
+                entries.append({
+                    "path": current["Path"],
+                    "size_bytes": size_val,
+                    "is_folder": is_folder,
+                })
+            current = {}
+            continue
+        if " = " in line:
+            k, v = line.split(" = ", 1)
+            current[k.strip()] = v.strip()
+
+    if current.get("Path"):
+        is_folder = current.get("Folder", "-") == "+"
+        size_str = current.get("Size", "0").strip()
+        size_val = int(size_str) if size_str.isdigit() else 0
+        entries.append({
+            "path": current["Path"],
+            "size_bytes": size_val,
+            "is_folder": is_folder,
+        })
+    return entries
+
+
+def inspect_7z_archive(seven_zip: Path, archive_path: Path) -> tuple[int, list[dict[str, Any]]]:
+    """Run `7z l -slt <archive_path>` and return (total_uncompressed_bytes, file_entries)."""
+    proc = subprocess.run(
+        [str(seven_zip), "l", "-slt", str(archive_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"7-Zip não conseguiu inspecionar '{archive_path.name}' (código {proc.returncode}): "
+            f"{(proc.stderr or proc.stdout or '').strip()[:200]}"
+        )
+    all_entries = parse_7z_slt_entries(proc.stdout or "")
+    file_entries = [e for e in all_entries if not e["is_folder"]]
+    total_size = sum(int(e["size_bytes"]) for e in file_entries)
+    return total_size, file_entries
+
+
+def check_extraction_disk_space(
+    target_dir: Path,
+    uncompressed_bytes: int,
+    margin_bytes: int = EXTRACTION_MARGIN_BYTES,
+) -> tuple[bool, int, int]:
+    """Verify target_dir has at least (uncompressed_bytes + margin_bytes) free before extracting."""
+    usage = shutil.disk_usage(target_dir)
+    required = int(uncompressed_bytes) + int(margin_bytes)
+    return usage.free >= required, int(usage.free), required
+
+
+def extract_7z_archive_safe(
+    seven_zip: Path,
+    first_part: Path,
+    out_dir: Path,
+    part_paths: list[Path],
+    delete_parts_after_extract: bool = False,
+    margin_bytes: int = EXTRACTION_MARGIN_BYTES,
+) -> dict[str, Any]:
+    """Safely extract a .7z / .7z.001 archive with all 3 mandatory guards:
+
+    1. Space check via `7z l -slt` vs `shutil.disk_usage()` requiring +1 GiB margin.
+    2. Extracts into an isolated temp subfolder under out_dir and moves the exact image file
+       to out_dir/<exact_name> (never guesses pre-existing files in out_dir).
+    3. Only deletes source .001/.002 parts if `7z x` exit code is STRICTLY 0 AND the final
+       extracted file exists with valid non-zero size matching expected size (when known).
+    """
+    uncompressed_bytes, entries = inspect_7z_archive(seven_zip, first_part)
+    if not entries or uncompressed_bytes <= 0:
+        raise RuntimeError(f"Nenhum arquivo extraível válido encontrado em '{first_part.name}'.")
+
+    fits, free_bytes, required_bytes = check_extraction_disk_space(out_dir, uncompressed_bytes, margin_bytes)
+    if not fits:
+        return {
+            "extracted": False,
+            "skipped_low_space": True,
+            "free_bytes": free_bytes,
+            "required_bytes": required_bytes,
+            "uncompressed_bytes": uncompressed_bytes,
+            "output_path": str(first_part),
+            "deleted_parts": [],
+            "message": (
+                f"Extração abortada por falta de espaço livre: necessário {required_bytes / 1024**3:.2f} GB "
+                f"({uncompressed_bytes / 1024**3:.2f} GB descompactados + 1,00 GB de margem), "
+                f"disponível apenas {free_bytes / 1024**3:.2f} GB. As partes baixadas foram preservadas."
+            ),
+        }
+
+    # Determine expected primary image entry from 7z listing
+    image_entries = [e for e in entries if e["path"].lower().endswith(EXTRACTED_IMAGE_EXTS)]
+    expected_entry = max(image_entries or entries, key=lambda e: e["size_bytes"])
+    expected_size = int(expected_entry["size_bytes"])
+
+    extract_tmp = Path(tempfile.mkdtemp(prefix="_extract_", dir=str(out_dir)))
+    try:
+        proc = subprocess.run(
+            [str(seven_zip), "x", "-y", f"-o{extract_tmp}", str(first_part)],
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # Guard #3: STRICTLY exit code 0 (never 1 or 2)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"7-Zip falhou na extração (código {proc.returncode}); as partes originais foram mantidas intactas. "
+                f"{(proc.stderr or proc.stdout or '').strip()[:240]}"
+            )
+
+        extracted_files = [p for p in extract_tmp.rglob("*") if p.is_file()]
+        if not extracted_files:
+            raise RuntimeError("7-Zip retornou código 0, mas nenhum arquivo foi encontrado na pasta temporária.")
+
+        img_files = [p for p in extracted_files if p.name.lower().endswith(EXTRACTED_IMAGE_EXTS)]
+        chosen = max(img_files or extracted_files, key=lambda p: p.stat().st_size)
+        chosen_size = chosen.stat().st_size
+        if chosen_size <= 0 or (expected_size > 0 and chosen_size != expected_size):
+            raise RuntimeError(
+                f"Validação do arquivo extraído falhou ({chosen.name}: {chosen_size} B, esperado {expected_size} B). "
+                "Partes originais preservadas."
+            )
+
+        final_dest = out_dir / chosen.name
+        if final_dest.exists():
+            final_dest.unlink()
+        shutil.move(str(chosen), str(final_dest))
+
+        if not final_dest.is_file() or final_dest.stat().st_size != chosen_size:
+            raise RuntimeError("Falha ao mover imagem extraída para backups/os_images/. Partes originais preservadas.")
+
+        deleted_parts: list[str] = []
+        if delete_parts_after_extract and proc.returncode == 0 and final_dest.is_file() and final_dest.stat().st_size > 0:
+            for part_p in part_paths:
+                try:
+                    if part_p.is_file() and part_p.resolve() != final_dest.resolve():
+                        part_p.unlink()
+                        deleted_parts.append(part_p.name)
+                except OSError:
+                    pass
+
+        return {
+            "extracted": True,
+            "skipped_low_space": False,
+            "output_path": str(final_dest),
+            "extracted_name": final_dest.name,
+            "extracted_bytes": final_dest.stat().st_size,
+            "deleted_parts": deleted_parts,
+            "message": f"Imagem extraída com sucesso: {final_dest.name}",
+        }
+    finally:
+        shutil.rmtree(extract_tmp, ignore_errors=True)
 
 
 def is_disk_safe_removable(disk_info: dict[str, Any]) -> bool:
@@ -461,6 +651,220 @@ class OsFlasherService:
                 except OSError:
                     pass
                 self._update_job(job_id, status="failed", stage="Falha no download", error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return dict(job)
+
+    def start_download_bundle(
+        self,
+        parts: list[dict[str, Any]],
+        bundle_name: str = "",
+        auto_extract: bool = True,
+        delete_parts_after_extract: bool = True,
+    ) -> dict[str, Any]:
+        """Download all parts of a split OS image (.7z.001/.002) atomically and optionally extract via 7-Zip."""
+        if not parts:
+            raise ValueError("Nenhuma parte informada para download.")
+        clean_parts: list[dict[str, Any]] = []
+        for idx, p in enumerate(parts, 1):
+            url = str(p.get("url") or p.get("download_url") or "").strip()
+            if not url.startswith(("https://", "http://")):
+                raise ValueError(f"URL inválida na parte {idx}.")
+            fname = Path(str(p.get("filename") or p.get("name") or url.split("?")[0].rsplit("/", 1)[-1])).name
+            if not fname:
+                fname = f"r36s_bundle_{int(time.time())}.{idx:03d}"
+            clean_parts.append({
+                "url": url,
+                "filename": fname,
+                "size_bytes": int(p.get("size_bytes") or 0),
+            })
+
+        out_dir = get_backups_dir() / "os_images"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        display_name = bundle_name.strip() or clean_parts[0]["filename"]
+        est_total = sum(p["size_bytes"] for p in clean_parts)
+
+        job_id = f"osdl_{uuid.uuid4().hex[:10]}"
+        job = {
+            "id": job_id,
+            "kind": "os_download",
+            "name": display_name,
+            "status": "running",
+            "stage": f"Preparando download ({len(clean_parts)} parte(s))...",
+            "percent": 0,
+            "bytes_done": 0,
+            "total_bytes": est_total,
+            "speed_bps": 0,
+            "eta_seconds": None,
+            "output_path": str(out_dir / clean_parts[0]["filename"]),
+            "warning": None,
+            "error": None,
+            "created_at": time.time(),
+            "updated_at": time.time(),
+        }
+        with self._lock:
+            self._jobs[job_id] = job
+
+        def _worker() -> None:
+            t0 = time.time()
+            downloaded_paths: list[Path] = []
+            completed_bytes_before_part = 0
+            total_expected = est_total
+            total_parts = len(clean_parts)
+
+            try:
+                with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+                    for idx, part in enumerate(clean_parts, 1):
+                        dest_path = out_dir / part["filename"]
+                        exp_size = part["size_bytes"]
+
+                        # Reuse already-complete part file if exact size matches
+                        if dest_path.is_file() and exp_size > 0 and dest_path.stat().st_size == exp_size:
+                            downloaded_paths.append(dest_path)
+                            completed_bytes_before_part += exp_size
+                            pct = int((completed_bytes_before_part / max(total_expected, 1)) * 90) if total_expected else int((idx / total_parts) * 90)
+                            self._update_job(
+                                job_id,
+                                stage=f"Parte {idx}/{total_parts} já existente ({part['filename']})...",
+                                percent=min(90, pct),
+                                bytes_done=completed_bytes_before_part,
+                                total_bytes=total_expected,
+                            )
+                            continue
+
+                        # Guard #2: atomic download to <filename>.part then os.replace on completion
+                        tmp_path = out_dir / f"{part['filename']}.part"
+                        self._update_job(
+                            job_id,
+                            stage=f"Baixando parte {idx}/{total_parts} ({part['filename']})...",
+                        )
+                        try:
+                            with client.stream("GET", part["url"], headers={"User-Agent": "R36Studio/0.3.0"}) as resp:
+                                resp.raise_for_status()
+                                part_total = int(resp.headers.get("content-length") or exp_size or 0)
+                                if exp_size == 0 and part_total > 0:
+                                    total_expected += part_total
+                                part_done = 0
+                                last_t = 0.0
+                                with tmp_path.open("wb") as f:
+                                    for chunk in resp.iter_bytes(chunk_size=256 * 1024):
+                                        if not chunk:
+                                            continue
+                                        f.write(chunk)
+                                        part_done += len(chunk)
+                                        now = time.time()
+                                        if (now - last_t) >= 0.25:
+                                            last_t = now
+                                            overall_done = completed_bytes_before_part + part_done
+                                            spd = int(overall_done / max(now - t0, 0.01))
+                                            # Reserve 90..100% for optional extraction
+                                            cap = 90 if auto_extract else 99
+                                            pct = int((overall_done / total_expected) * cap) if total_expected > 0 else 0
+                                            eta = int(max(total_expected - overall_done, 0) / spd) if (total_expected > 0 and spd > 0) else None
+                                            self._update_job(
+                                                job_id,
+                                                stage=f"Baixando parte {idx}/{total_parts} ({part['filename']})...",
+                                                percent=min(cap, pct),
+                                                bytes_done=overall_done,
+                                                total_bytes=total_expected,
+                                                speed_bps=spd,
+                                                eta_seconds=eta,
+                                            )
+                            if part_total > 0 and tmp_path.stat().st_size != part_total:
+                                raise IOError(
+                                    f"Download incompleto na parte {idx}/{total_parts} "
+                                    f"({tmp_path.stat().st_size} B de {part_total} B)."
+                                )
+                            os.replace(tmp_path, dest_path)
+                            completed_bytes_before_part += dest_path.stat().st_size
+                            downloaded_paths.append(dest_path)
+                        except Exception:
+                            if tmp_path.exists():
+                                try:
+                                    tmp_path.unlink()
+                                except OSError:
+                                    pass
+                            raise
+
+                first_part = downloaded_paths[0]
+                is_7z_archive = first_part.name.lower().endswith((".7z", ".7z.001"))
+
+                if auto_extract and is_7z_archive:
+                    seven_zip = find_7zip_executable()
+                    if not seven_zip:
+                        self._update_job(
+                            job_id,
+                            status="completed",
+                            stage="Download concluído! Instale o 7-Zip (7-zip.org) para extrair a parte .001.",
+                            percent=100,
+                            bytes_done=completed_bytes_before_part,
+                            total_bytes=completed_bytes_before_part,
+                            output_path=str(first_part),
+                            warning="7-Zip não encontrado no PC. Extraia a parte .001 manualmente para obter o .img/.img.xz.",
+                            eta_seconds=0,
+                        )
+                        return
+
+                    self._update_job(
+                        job_id,
+                        stage="Verificando espaço livre e extraindo imagem via 7-Zip...",
+                        percent=92,
+                        bytes_done=completed_bytes_before_part,
+                        total_bytes=completed_bytes_before_part,
+                        speed_bps=0,
+                        eta_seconds=None,
+                    )
+                    ext_res = extract_7z_archive_safe(
+                        seven_zip=seven_zip,
+                        first_part=first_part,
+                        out_dir=out_dir,
+                        part_paths=downloaded_paths,
+                        delete_parts_after_extract=delete_parts_after_extract,
+                    )
+                    if ext_res.get("skipped_low_space"):
+                        self._update_job(
+                            job_id,
+                            status="completed",
+                            stage="Download concluído (extração abortada por pouco espaço livre no disco).",
+                            percent=100,
+                            bytes_done=completed_bytes_before_part,
+                            total_bytes=completed_bytes_before_part,
+                            output_path=str(first_part),
+                            warning=ext_res["message"],
+                            eta_seconds=0,
+                        )
+                        return
+
+                    final_out = Path(ext_res["output_path"])
+                    deleted_note = (
+                        f" ({len(ext_res['deleted_parts'])} partes .7z removidas)"
+                        if ext_res.get("deleted_parts")
+                        else ""
+                    )
+                    self._update_job(
+                        job_id,
+                        status="completed",
+                        stage=f"Imagem pronta para gravar: {final_out.name}{deleted_note}",
+                        percent=100,
+                        bytes_done=final_out.stat().st_size,
+                        total_bytes=final_out.stat().st_size,
+                        output_path=str(final_out),
+                        eta_seconds=0,
+                    )
+                    return
+
+                self._update_job(
+                    job_id,
+                    status="completed",
+                    stage="Download concluído e pronto para gravar!",
+                    percent=100,
+                    bytes_done=completed_bytes_before_part,
+                    total_bytes=completed_bytes_before_part,
+                    output_path=str(first_part),
+                    eta_seconds=0,
+                )
+            except Exception as exc:
+                self._update_job(job_id, status="failed", stage="Falha no download/extração", error=str(exc))
 
         threading.Thread(target=_worker, daemon=True).start()
         return dict(job)

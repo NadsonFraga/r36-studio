@@ -115,6 +115,19 @@ class OsDownloadImageRequest(BaseModel):
     filename: str = ""
 
 
+class OsDownloadBundlePart(BaseModel):
+    url: str
+    filename: str = ""
+    size_bytes: int = 0
+
+
+class OsDownloadBundleRequest(BaseModel):
+    bundle_name: str = ""
+    parts: list[OsDownloadBundlePart]
+    auto_extract: bool = True
+    delete_parts_after_extract: bool = True
+
+
 class OsFlasherPrepareRequest(BaseModel):
     boot_root: str
 
@@ -1054,6 +1067,18 @@ def create_app() -> FastAPI:
     def start_os_image_download(req: OsDownloadImageRequest) -> dict[str, Any]:
         try:
             return os_flasher.start_download_image(url=req.url, filename=req.filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/os/download-bundle")
+    def start_os_bundle_download(req: OsDownloadBundleRequest) -> dict[str, Any]:
+        try:
+            return os_flasher.start_download_bundle(
+                parts=[p.model_dump() for p in req.parts],
+                bundle_name=req.bundle_name,
+                auto_extract=req.auto_extract,
+                delete_parts_after_extract=req.delete_parts_after_extract,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
