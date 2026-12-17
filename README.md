@@ -26,14 +26,16 @@ Managing an R36S microSD card on Windows usually requires juggling multiple tool
   - Browses the official PortMaster catalog, installs ports directly to the SD card, downloads runtimes, and helps upload required commercial data files.
 - **Universal Backup & Restore:**
   - Backs up ROMs, BIOS, saves, themes, ports, and DTB files with cross-OS folder mapping so backups can be restored cleanly across ArkOS, ArkOS4Clone, EmuELEC, ROCKNIX, and AmberELEC.
-- **OS Manager & Snapshots:**
-  - Downloads OS release images into `backups/os_images/`, creates compressed OS partition snapshots, and manages hardware-compatible firmware workflows.
+- **OS Manager, Assisted Flasher & SD Partition Doctor:**
+  - Downloads OS release images (including ArkOS, ArkOS4Clone, dArkOS, ROCKNIX, AmberELEC) into `backups/os_images/` and creates read-only compressed OS snapshots (`.img.gz`).
+  - Delegates physical disk flashing safely to **Rufus** (with 1-click portable download) or **Raspberry Pi Imager**, automating pre-flash DTB/`boot.ini`/`extlinux.conf` backup, safe `diskpart clean` (with UAC re-verification), and compatibility-checked post-flash DTB injection.
+  - Built-in **SD Partition Doctor** inspects real filesystem signatures (`exFAT`/`FAT32`/`NTFS` prioritized before `ext4`), protects Linux `ext4` partitions (ArkOS/ROCKNIX/AmberELEC), unlocks Windows-blocked partitions (`0x11 Hidden FAT12` / wrong GPT GUID / missing drive letter) without data loss, and warns on anomalous SD capacities.
 
 ## Roadmap
 
 - **v0.1:** SD detection, Original vs Clone DTB diagnostics & backup, OS compatibility matrix, visual ROM library, ROM importer, and Libretro boxart scraper.
-- **v0.2 (Current):** Read-only Linux `ext4` inspector, built-in **PortMaster** browser & installer, universal cross-OS backup/restore, and GitHub Releases OS manager.
-- **v0.3 (Next):** Native integration with **Raspberry Pi Imager (`rpi-imager --cli`)** (plus optional Rufus launcher), post-first-boot **Windows SD Partition Diagnostics & Unlocker** (GPT/MBR Type ID/GUID inspection and drive-letter recovery), suspicious SD capacity detector, and full **dArkOS** catalog support.
+- **v0.2:** Read-only Linux `ext4` inspector, built-in **PortMaster** browser & installer, universal cross-OS backup/restore, and GitHub Releases OS manager.
+- **v0.3 (Current):** Assisted OS flashing via **Rufus** / **Raspberry Pi Imager** (replacing custom raw writing), **SD Partition Doctor** (signature-first inspection, non-destructive Windows partition unlocker, safe `diskpart clean`), and full **dArkOS** catalog support.
 
 ## Portable Directory Layout
 

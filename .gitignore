@@ -9,6 +9,7 @@ build/output/
 .pytest_cache/
 backups/*
 !backups/.gitkeep
+tools/
 database/portmaster_cache.json
 database/libretro_index/
 database/linux_cache/

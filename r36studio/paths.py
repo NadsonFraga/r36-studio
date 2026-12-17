@@ -46,6 +46,12 @@ def get_backups_dir() -> Path:
     return path
 
 
+def get_tools_dir() -> Path:
+    path = get_app_root() / "tools"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def get_web_dir() -> Path:
     external_web = get_app_root() / "web"
     if external_web.exists():

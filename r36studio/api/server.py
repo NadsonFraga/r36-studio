@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from r36studio import __version__
 from r36studio.config import load_config, update_config
 from r36studio.paths import get_app_root, get_backups_dir, get_web_dir
+from r36studio.services.assisted_flasher import AssistedFlasherService
 from r36studio.services.backup_manager import BackupManagerService
 from r36studio.services.drive_detector import DriveDetector
 from r36studio.services.dtb_analyzer import DtbAnalyzer
@@ -114,12 +115,20 @@ class OsDownloadImageRequest(BaseModel):
     filename: str = ""
 
 
-class OsFlashRequest(BaseModel):
-    image_path: str
-    disk_number: int
-    boot_root: Optional[str] = None
-    auto_backup_dtb: bool = True
-    auto_inject_dtb: bool = True
+class OsFlasherPrepareRequest(BaseModel):
+    boot_root: str
+
+
+class OsFlasherLaunchRequest(BaseModel):
+    tool: str  # "rufus" | "rpi_imager"
+    image_path: str = ""
+    reveal_image: bool = True
+
+
+class OsFlasherInjectDtbRequest(BaseModel):
+    dtb_backup_dir: str
+    boot_root: str
+    allow_mismatch: bool = False
 
 
 class SystemSnapshotRequest(BaseModel):
@@ -283,6 +292,7 @@ def create_app() -> FastAPI:
     scraper = LibretroScraper(rom_library, portmaster_service=portmaster)
     os_manager = OsManagerService()
     os_flasher = OsFlasherService()
+    assisted_flasher = AssistedFlasherService()
     sd_doctor = SdPartitionDoctorService()
 
     @app.get("/api/health")
@@ -1047,17 +1057,44 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.post("/api/os/flash")
-    def start_os_flash(req: OsFlashRequest) -> dict[str, Any]:
+    @app.get("/api/os/flashers")
+    def get_external_flashers() -> dict[str, Any]:
+        return assisted_flasher.detect_external_flashers()
+
+    @app.post("/api/os/flashers/download-rufus")
+    def download_portable_rufus() -> dict[str, Any]:
         try:
-            return os_flasher.start_flash_job(
+            return assisted_flasher.download_portable_rufus()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/os/flashers/prepare")
+    def prepare_assisted_flash(req: OsFlasherPrepareRequest) -> dict[str, Any]:
+        try:
+            return assisted_flasher.backup_boot_dtbs(req.boot_root)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/os/flashers/launch")
+    def launch_assisted_flasher(req: OsFlasherLaunchRequest) -> dict[str, Any]:
+        try:
+            return assisted_flasher.launch_external_flasher(
+                tool=req.tool,
                 image_path=req.image_path,
-                disk_number=req.disk_number,
-                boot_root=req.boot_root,
-                auto_backup_dtb=req.auto_backup_dtb,
-                auto_inject_dtb=req.auto_inject_dtb,
+                reveal_image=req.reveal_image,
             )
-        except (ValueError, RuntimeError) as exc:
+        except (ValueError, FileNotFoundError, RuntimeError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/os/flashers/inject-dtb")
+    def inject_assisted_dtb(req: OsFlasherInjectDtbRequest) -> dict[str, Any]:
+        try:
+            return assisted_flasher.inject_dtb_into_boot(
+                dtb_backup_dir=req.dtb_backup_dir,
+                boot_root=req.boot_root,
+                allow_mismatch=req.allow_mismatch,
+            )
+        except (ValueError, FileNotFoundError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/api/os/snapshot")

@@ -1,11 +1,10 @@
-"""Native Windows OS Image Flasher and System Snapshot service for R36S microSD cards.
+"""OS Image Downloader and Read-Only System Snapshot service for R36S microSD cards.
 
-Provides:
+Raw disk flashing has been intentionally delegated to mature external tools (Rufus /
+Raspberry Pi Imager) via `assisted_flasher.py` + `sd_partition_doctor.py`. This module retains:
 - Removable-only physical disk enumeration (strictly excludes system/boot/C:/NVMe/SATA drives).
 - Streaming OS image download from GitHub Releases into portable backups/os_images/.
-- System Snapshot (MBR + BOOT + Linux ext4 -> .img.gz, excluding the large ROMs partition).
-- Native raw disk flashing (.img, .img.gz, .img.xz, .zip) via Win32 DeviceIoControl
-  (FSCTL_LOCK_VOLUME + FSCTL_DISMOUNT_VOLUME + sector-aligned writes to \\\\.\\PhysicalDriveN)
+- Read-only System Snapshot (MBR + BOOT + Linux ext4 -> .img.gz, excluding the large ROMs partition)
   using an on-demand UAC-elevated helper process with JSON progress reporting.
 """
 
@@ -16,20 +15,16 @@ import ctypes
 import ctypes.wintypes
 import gzip
 import json
-import lzma
 import os
-import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import uuid
-import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator, Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -40,25 +35,17 @@ if __name__ == "__main__":
 
 from r36studio.paths import get_backups_dir
 
-CHUNK_SIZE = 1 * 1024 * 1024  # 1 MiB sector-aligned chunks (safe for all USB SD readers)
+CHUNK_SIZE = 1 * 1024 * 1024  # 1 MiB sector-aligned chunks
 SECTOR_SIZE = 512
 
-# Win32 IOCTL constants
 GENERIC_READ = 0x80000000
-GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
 FILE_SHARE_WRITE = 0x00000002
 OPEN_EXISTING = 3
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-FILE_FLAG_WRITE_THROUGH = 0x80000000
-
-FSCTL_LOCK_VOLUME = 0x00090018
-FSCTL_UNLOCK_VOLUME = 0x0009001C
-FSCTL_DISMOUNT_VOLUME = 0x00090020
-IOCTL_DISK_UPDATE_PROPERTIES = 0x00070140
 
 REMOVABLE_BUS_TYPES = {"USB", "SD", "MMC"}
-FORBIDDEN_BUS_TYPES = {"NVMe", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
+FORBIDDEN_BUS_TYPES = {"NVME", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
 
 
 def is_disk_safe_removable(disk_info: dict[str, Any]) -> bool:
@@ -142,133 +129,17 @@ def compute_snapshot_byte_limit(partitions: list[dict[str, Any]], max_fallback_b
     if not partitions:
         return max_fallback_bytes
     ordered = sorted(partitions, key=lambda p: int(p.get("offset") or 0))
-    # Heuristic: OS partitions are the first 1-2 partitions (BOOT FAT32 + Linux ext4 rootfs).
-    # Partition 3+ with > 10 GiB or exFAT/FAT32 after Linux is EASYROMS/EE_ROMS.
     if len(ordered) <= 2:
         last = ordered[-1]
         return int(last["offset"]) + int(last["size"])
-    # Include all partitions before the last/largest ROMs partition (typically partition #3)
     os_end = 0
     for idx, p in enumerate(ordered):
         offset = int(p.get("offset") or 0)
         size = int(p.get("size") or 0)
-        # Stop before partition 3+ (index >= 2) if it's large or has a drive letter (EASYROMS)
         if idx >= 2:
             break
         os_end = max(os_end, offset + size)
     return os_end if os_end > 0 else max_fallback_bytes
-
-
-def iter_decompressed_image_chunks(
-    image_path: Path,
-    chunk_size: int = CHUNK_SIZE,
-    progress_state: Optional[dict[str, int]] = None,
-) -> tuple[Iterator[bytes], Optional[int], str]:
-    """Open .img, .img.gz, .img.xz, or .zip and return (chunk_iterator, estimated_uncompressed_bytes, format_label)."""
-    low = image_path.name.lower()
-
-    if low.endswith(".xz"):
-        compressed_size = image_path.stat().st_size
-        if progress_state is not None:
-            progress_state["src_total"] = compressed_size
-            progress_state["src_read"] = 0
-
-        def _xz_gen() -> Iterator[bytes]:
-            with image_path.open("rb") as raw_f:
-                with lzma.open(raw_f, "rb") as f:
-                    while True:
-                        buf = f.read(chunk_size)
-                        if not buf:
-                            break
-                        if progress_state is not None:
-                            progress_state["src_read"] = raw_f.tell()
-                        yield buf
-        return _xz_gen(), None, "xz"
-
-    if low.endswith(".gz"):
-        compressed_size = image_path.stat().st_size
-        if progress_state is not None:
-            progress_state["src_total"] = compressed_size
-            progress_state["src_read"] = 0
-
-        def _gz_gen() -> Iterator[bytes]:
-            with image_path.open("rb") as raw_f:
-                with gzip.open(raw_f, "rb") as f:
-                    while True:
-                        buf = f.read(chunk_size)
-                        if not buf:
-                            break
-                        if progress_state is not None:
-                            progress_state["src_read"] = raw_f.tell()
-                        yield buf
-        return _gz_gen(), None, "gz"
-
-    if low.endswith(".zip"):
-        zf_probe = zipfile.ZipFile(image_path, "r")
-        img_members = [
-            m for m in zf_probe.infolist()
-            if not m.is_dir() and m.filename.lower().endswith(".img")
-        ]
-        if not img_members:
-            zf_probe.close()
-            raise ValueError("Nenhum arquivo .img encontrado dentro do ZIP selecionado.")
-        target_member = max(img_members, key=lambda m: m.file_size)
-        member_name = target_member.filename
-        total_uncompressed = target_member.file_size
-        zf_probe.close()
-
-        def _zip_gen() -> Iterator[bytes]:
-            with zipfile.ZipFile(image_path, "r") as zf:
-                with zf.open(member_name, "r") as f:
-                    while True:
-                        buf = f.read(chunk_size)
-                        if not buf:
-                            break
-                        yield buf
-        return _zip_gen(), total_uncompressed, "zip"
-
-    if low.endswith(".img"):
-        total_size = image_path.stat().st_size
-
-        def _raw_gen() -> Iterator[bytes]:
-            with image_path.open("rb") as f:
-                while True:
-                    buf = f.read(chunk_size)
-                    if not buf:
-                        break
-                    yield buf
-        return _raw_gen(), total_size, "img"
-
-    raise ValueError("Formato de imagem não suportado. Use .img, .img.gz, .img.xz ou .zip (contendo .img).")
-
-
-def write_stream_sector_aligned(
-    chunks: Iterator[bytes],
-    out_stream: BinaryIO,
-    on_progress: Optional[Any] = None,
-) -> int:
-    """Write arbitrary byte chunks to a raw disk stream with 512-byte sector alignment."""
-    total_written = 0
-    carry = b""
-    for chunk in chunks:
-        if not chunk:
-            continue
-        data = carry + chunk
-        aligned_len = (len(data) // SECTOR_SIZE) * SECTOR_SIZE
-        if aligned_len > 0:
-            out_stream.write(data[:aligned_len])
-            total_written += aligned_len
-            if on_progress:
-                on_progress(total_written)
-        carry = data[aligned_len:]
-    if carry:
-        pad = SECTOR_SIZE - len(carry)
-        out_stream.write(carry + (b"\x00" * pad))
-        total_written += len(carry) + pad
-        if on_progress:
-            on_progress(total_written)
-    out_stream.flush()
-    return total_written
 
 
 def _write_status_file(status_path: Path, payload: dict[str, Any], critical: bool = False) -> None:
@@ -284,7 +155,6 @@ def _write_status_file(status_path: Path, payload: dict[str, Any], critical: boo
             return
         except OSError:
             time.sleep(0.03 * (i + 1))
-    # Fallback direct write for critical final states (completed/failed)
     if critical:
         try:
             status_path.write_text(raw, encoding="utf-8")
@@ -292,15 +162,11 @@ def _write_status_file(status_path: Path, payload: dict[str, Any], critical: boo
             pass
 
 
-class Win32RawDiskStream:
-    """Native 64-bit Win32 CreateFileW + SetFilePointerEx + ReadFile/WriteFile stream for \\\\.\\PhysicalDriveN.
+class Win32ReadOnlyDiskStream:
+    """Strictly read-only 64-bit Win32 stream for \\\\.\\PhysicalDriveN (used by System Snapshot)."""
 
-    Declares explicit 64-bit ctypes argtypes/restype to prevent handle truncation or access violations.
-    """
-
-    def __init__(self, device_path: str, writable: bool = False) -> None:
+    def __init__(self, device_path: str) -> None:
         self.device_path = device_path
-        self.writable = writable
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateFileW.argtypes = [
             ctypes.wintypes.LPCWSTR,
@@ -320,14 +186,6 @@ class Win32RawDiskStream:
             ctypes.c_void_p,
         ]
         k32.ReadFile.restype = ctypes.wintypes.BOOL
-        k32.WriteFile.argtypes = [
-            ctypes.wintypes.HANDLE,
-            ctypes.c_void_p,
-            ctypes.wintypes.DWORD,
-            ctypes.POINTER(ctypes.wintypes.DWORD),
-            ctypes.c_void_p,
-        ]
-        k32.WriteFile.restype = ctypes.wintypes.BOOL
         k32.SetFilePointerEx.argtypes = [
             ctypes.wintypes.HANDLE,
             ctypes.c_longlong,
@@ -335,31 +193,28 @@ class Win32RawDiskStream:
             ctypes.wintypes.DWORD,
         ]
         k32.SetFilePointerEx.restype = ctypes.wintypes.BOOL
-        k32.FlushFileBuffers.argtypes = [ctypes.wintypes.HANDLE]
-        k32.FlushFileBuffers.restype = ctypes.wintypes.BOOL
         k32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
         k32.CloseHandle.restype = ctypes.wintypes.BOOL
         self._kernel32 = k32
         self._pos = 0
         self._buf_size = CHUNK_SIZE
         self._buf = ctypes.create_string_buffer(self._buf_size)
+        self._handle = INVALID_HANDLE_VALUE
         self._open_handle()
 
     def _open_handle(self) -> None:
-        access = (GENERIC_READ | GENERIC_WRITE) if self.writable else GENERIC_READ
-        flags = FILE_FLAG_WRITE_THROUGH if self.writable else 0
         self._handle = self._kernel32.CreateFileW(
             self.device_path,
-            access,
+            GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
-            flags,
+            0,
             None,
         )
         if not self._handle or self._handle == INVALID_HANDLE_VALUE:
             err = ctypes.get_last_error()
-            raise OSError(f"Falha ao abrir {self.device_path} (Win32 error {err}).")
+            raise OSError(f"Falha ao abrir {self.device_path} para leitura (Win32 error {err}).")
 
     def seek(self, offset: int) -> None:
         new_pos = ctypes.c_longlong(0)
@@ -392,227 +247,16 @@ class Win32RawDiskStream:
             raise OSError(f"Erro de leitura em {self.device_path} no offset {self._pos} (Win32 error {err}).")
         return b""
 
-    def write(self, data: bytes) -> int:
-        written = ctypes.wintypes.DWORD(0)
-        ok = self._kernel32.WriteFile(self._handle, data, len(data), ctypes.byref(written), None)
-        if not ok:
-            err = ctypes.get_last_error()
-            raise OSError(f"Erro de escrita em {self.device_path} no offset {self._pos} (Win32 error {err}).")
-        self._pos += int(written.value)
-        return int(written.value)
-
-    def flush(self) -> None:
-        self._kernel32.FlushFileBuffers(self._handle)
-
     def close(self) -> None:
         if self._handle and self._handle != INVALID_HANDLE_VALUE:
             self._kernel32.CloseHandle(self._handle)
             self._handle = INVALID_HANDLE_VALUE
 
-    def __enter__(self) -> "Win32RawDiskStream":
+    def __enter__(self) -> "Win32ReadOnlyDiskStream":
         return self
 
     def __exit__(self, *args: Any) -> None:
         self.close()
-
-
-def _win32_lock_and_dismount_volumes(drive_letters: list[str]) -> list[int]:
-    """Lock and dismount all mounted volumes on the target disk so raw write succeeds."""
-    kernel32 = ctypes.windll.kernel32
-    handles: list[int] = []
-    bytes_ret = ctypes.wintypes.DWORD(0)
-    for letter in drive_letters:
-        clean = str(letter).strip().rstrip("\\:")
-        if not clean or clean.upper() == "C":
-            continue
-        vol_path = f"\\\\.\\{clean}:"
-        h = kernel32.CreateFileW(
-            vol_path,
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            0,
-            None,
-        )
-        if h and h != INVALID_HANDLE_VALUE:
-            kernel32.DeviceIoControl(h, FSCTL_LOCK_VOLUME, None, 0, None, 0, ctypes.byref(bytes_ret), None)
-            kernel32.DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, ctypes.byref(bytes_ret), None)
-            handles.append(h)
-    return handles
-
-
-def _win32_close_handles(handles: list[int]) -> None:
-    kernel32 = ctypes.windll.kernel32
-    for h in handles:
-        try:
-            kernel32.CloseHandle(h)
-        except Exception:
-            pass
-
-
-def _elevated_flash_main(
-    image_path: Path,
-    disk_number: int,
-    status_path: Path,
-    dtb_backup_dir: Optional[Path] = None,
-) -> None:
-    """Elevated worker: flashes image_path to \\\\.\\PhysicalDrive{disk_number}."""
-    t0 = time.time()
-    vol_handles: list[int] = []
-    try:
-        _write_status_file(status_path, {
-            "status": "running",
-            "stage": "Verificando unidade removível...",
-            "percent": 1,
-            "bytes_done": 0,
-            "total_bytes": 0,
-            "speed_bps": 0,
-            "eta_seconds": None,
-        })
-
-        disks = list_removable_disks()
-        target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
-        if not target or not is_disk_safe_removable(target):
-            raise RuntimeError(
-                f"Trava de segurança: o disco físico {disk_number} não é um cartão SD/USB removível válido."
-            )
-
-        stream_progress: dict[str, int] = {}
-        chunks, est_total, fmt = iter_decompressed_image_chunks(image_path, progress_state=stream_progress)
-        disk_size = int(target["size_bytes"])
-        if est_total and est_total > disk_size:
-            raise RuntimeError(
-                f"Imagem ({est_total / 1024**3:.2f} GB) maior que o cartão SD ({disk_size / 1024**3:.2f} GB)."
-            )
-
-        _write_status_file(status_path, {
-            "status": "running",
-            "stage": "Desmontando partições do cartão SD...",
-            "percent": 3,
-            "bytes_done": 0,
-            "total_bytes": est_total or 0,
-            "speed_bps": 0,
-            "eta_seconds": None,
-        })
-        vol_handles = _win32_lock_and_dismount_volumes(target.get("drive_letters") or [])
-
-        phys_path = f"\\\\.\\PhysicalDrive{disk_number}"
-        last_report = 0.0
-
-        def _progress(written: int) -> None:
-            nonlocal last_report
-            now = time.time()
-            if (now - last_report) < 0.35:
-                return
-            last_report = now
-            elapsed = max(now - t0, 0.01)
-            spd = int(written / elapsed)
-            src_total = stream_progress.get("src_total", 0)
-            src_read = stream_progress.get("src_read", 0)
-            if est_total and est_total > 0:
-                pct = min(96, max(4, int((written / est_total) * 92) + 4))
-                eta = int(max(est_total - written, 0) / spd) if spd > 0 else None
-            elif src_total > 0 and src_read > 0:
-                pct = min(96, max(4, int((src_read / src_total) * 92) + 4))
-                src_spd = src_read / elapsed
-                eta = int(max(src_total - src_read, 0) / src_spd) if src_spd > 0 else None
-            else:
-                pct = min(92, max(5, int((written / max(disk_size, 1)) * 90) + 4))
-                eta = None
-            _write_status_file(status_path, {
-                "status": "running",
-                "stage": f"Gravando imagem ({fmt.upper()}) no cartão SD...",
-                "percent": pct,
-                "bytes_done": written,
-                "total_bytes": est_total or 0,
-                "speed_bps": spd,
-                "eta_seconds": eta,
-            })
-
-        with Win32RawDiskStream(phys_path, writable=True) as raw_disk:
-            total_written = write_stream_sector_aligned(chunks, raw_disk, on_progress=_progress)
-
-        _win32_close_handles(vol_handles)
-        vol_handles = []
-
-        # Notify Windows to rescan partition table
-        kernel32 = ctypes.windll.kernel32
-        h_disk = kernel32.CreateFileW(
-            phys_path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, 0, None
-        )
-        if h_disk and h_disk != INVALID_HANDLE_VALUE:
-            br = ctypes.wintypes.DWORD(0)
-            kernel32.DeviceIoControl(h_disk, IOCTL_DISK_UPDATE_PROPERTIES, None, 0, None, 0, ctypes.byref(br), None)
-            kernel32.CloseHandle(h_disk)
-
-        # Ensure Windows brings partitions online and mounts FAT32/exFAT/IFS partitions (BOOT / EASYROMS)
-        ps_mount = (
-            f"Update-Disk -Number {int(disk_number)} -ErrorAction SilentlyContinue; "
-            f"Get-Partition -DiskNumber {int(disk_number)} -ErrorAction SilentlyContinue | "
-            f"Where-Object {{ $_.Type -in @('FAT32','IFS','Basic') }} | "
-            f"ForEach-Object {{ "
-            f"if ($_.IsOffline) {{ $_ | Set-Partition -IsOffline $false -ErrorAction SilentlyContinue }}; "
-            f"if (-not $_.DriveLetter) {{ $_ | Add-PartitionAccessPath -AssignDriveLetter -ErrorAction SilentlyContinue }} "
-            f"}}"
-        )
-        try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_mount],
-                capture_output=True,
-                timeout=15,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        except Exception:
-            pass
-
-        injected_dtbs: list[str] = []
-        if dtb_backup_dir and dtb_backup_dir.is_dir():
-            _write_status_file(status_path, {
-                "status": "running",
-                "stage": "Aguardando partição BOOT para injetar DTB...",
-                "percent": 97,
-                "bytes_done": total_written,
-                "total_bytes": est_total or total_written,
-                "speed_bps": 0,
-                "eta_seconds": 3,
-            })
-            time.sleep(3.0)
-            refreshed = list_removable_disks()
-            new_target = next((d for d in refreshed if int(d["disk_number"]) == int(disk_number)), None)
-            if new_target:
-                for letter in new_target.get("drive_letters") or []:
-                    cand = Path(f"{letter}\\")
-                    if cand.is_dir():
-                        has_boot_markers = any(
-                            (cand / marker).exists()
-                            for marker in ("boot.ini", "Image", "extlinux", "config.ini")
-                        ) or any(cand.glob("*.dtb"))
-                        if has_boot_markers:
-                            for dtb_file in dtb_backup_dir.glob("*.dtb"):
-                                shutil.copy2(dtb_file, cand / dtb_file.name)
-                                injected_dtbs.append(dtb_file.name)
-                            break
-
-        _write_status_file(status_path, {
-            "status": "completed",
-            "stage": "Sistema gravado com sucesso!",
-            "percent": 100,
-            "bytes_done": total_written,
-            "total_bytes": total_written,
-            "speed_bps": int(total_written / max(time.time() - t0, 0.01)),
-            "eta_seconds": 0,
-            "injected_dtbs": injected_dtbs,
-        }, critical=True)
-    except Exception as exc:
-        _win32_close_handles(vol_handles)
-        _write_status_file(status_path, {
-            "status": "failed",
-            "stage": "Falha na gravação",
-            "percent": 0,
-            "error": str(exc),
-        }, critical=True)
-        sys.exit(1)
 
 
 def _elevated_snapshot_main(
@@ -620,7 +264,7 @@ def _elevated_snapshot_main(
     output_gz_path: Path,
     status_path: Path,
 ) -> None:
-    """Elevated worker: reads OS partitions (MBR + BOOT + Linux ext4) and compresses to .img.gz."""
+    """Elevated read-only worker: reads OS partitions (MBR + BOOT + Linux ext4) and compresses to .img.gz."""
     t0 = time.time()
     try:
         _write_status_file(status_path, {
@@ -646,11 +290,10 @@ def _elevated_snapshot_main(
 
         read_bytes = 0
         last_report = 0.0
-        with Win32RawDiskStream(phys_path, writable=False) as raw_disk:
+        with Win32ReadOnlyDiskStream(phys_path) as raw_disk:
             with gzip.open(output_gz_path, "wb", compresslevel=1) as gz_out:
                 while read_bytes < byte_limit:
                     to_read = min(CHUNK_SIZE, byte_limit - read_bytes)
-                    # Keep sector alignment
                     to_read = ((to_read + SECTOR_SIZE - 1) // SECTOR_SIZE) * SECTOR_SIZE
                     buf = raw_disk.read(to_read)
                     if not buf:
@@ -713,7 +356,7 @@ def _elevated_snapshot_main(
 
 
 class OsFlasherService:
-    """Manages OS image downloads, system snapshots, and native UAC raw flashing."""
+    """Manages OS image downloads and read-only system snapshots."""
 
     def __init__(self) -> None:
         self._jobs: dict[str, dict[str, Any]] = {}
@@ -856,7 +499,6 @@ class OsFlasherService:
                             except OSError:
                                 pass
                             return
-                        # Watchdog: if no heartbeat update for 45s while running, report stall instead of hanging forever
                         if hb > 0 and (time.time() - hb) > 45.0:
                             self._update_job(
                                 job_id,
@@ -877,73 +519,6 @@ class OsFlasherService:
                     return
 
         threading.Thread(target=_monitor, daemon=True).start()
-
-    def start_flash_job(
-        self,
-        image_path: str,
-        disk_number: int,
-        boot_root: Optional[str] = None,
-        auto_backup_dtb: bool = True,
-        auto_inject_dtb: bool = True,
-    ) -> dict[str, Any]:
-        img = Path(image_path)
-        if not img.is_file():
-            raise ValueError("Arquivo de imagem não encontrado.")
-        # Validate format before asking for UAC
-        _, _, fmt = iter_decompressed_image_chunks(img)
-
-        disks = list_removable_disks()
-        target = next((d for d in disks if int(d["disk_number"]) == int(disk_number)), None)
-        if not target or not is_disk_safe_removable(target):
-            raise ValueError(
-                f"Unidade física {disk_number} não encontrada ou bloqueada pela trava de segurança."
-            )
-
-        # Auto backup DTB from current BOOT partition before wiping disk
-        dtb_dir: Optional[Path] = None
-        if auto_backup_dtb and boot_root and Path(boot_root).is_dir():
-            bdir = Path(boot_root)
-            dtbs = list(bdir.glob("*.dtb"))
-            if dtbs:
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                dtb_dir = get_backups_dir() / f"dtb_pre_flash_{stamp}"
-                dtb_dir.mkdir(parents=True, exist_ok=True)
-                for f in dtbs:
-                    shutil.copy2(f, dtb_dir / f.name)
-
-        job_id = f"flash_{uuid.uuid4().hex[:10]}"
-        status_path = Path(tempfile.gettempdir()) / f"r36studio_{job_id}.json"
-        job = {
-            "id": job_id,
-            "kind": "os_flash",
-            "name": f"{img.name} → Disco {disk_number} ({target.get('friendly_name', 'SD')})",
-            "status": "running",
-            "stage": "Aguardando confirmação de Administrador (UAC)...",
-            "percent": 0,
-            "bytes_done": 0,
-            "total_bytes": 0,
-            "speed_bps": 0,
-            "eta_seconds": None,
-            "dtb_backup_dir": str(dtb_dir) if dtb_dir else None,
-            "format": fmt,
-            "error": None,
-            "created_at": time.time(),
-            "updated_at": time.time(),
-        }
-        with self._lock:
-            self._jobs[job_id] = job
-
-        cli_args = [
-            "--mode", "flash",
-            "--image", str(img.resolve()),
-            "--disk", str(int(disk_number)),
-            "--status", str(status_path),
-        ]
-        if auto_inject_dtb and dtb_dir:
-            cli_args.extend(["--dtb-dir", str(dtb_dir.resolve())])
-
-        self._launch_elevated_helper(job_id, cli_args, status_path)
-        return dict(job)
 
     def start_system_snapshot(
         self,
@@ -998,29 +573,18 @@ class OsFlasherService:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="R36Studio elevated OS flasher & snapshot worker")
-    parser.add_argument("--mode", choices=["flash", "snapshot"], required=True)
+    parser = argparse.ArgumentParser(description="R36Studio elevated read-only system snapshot worker")
+    parser.add_argument("--mode", choices=["snapshot"], required=True)
     parser.add_argument("--disk", type=int, required=True)
     parser.add_argument("--status", required=True)
-    parser.add_argument("--image", default="")
-    parser.add_argument("--dtb-dir", default="")
     parser.add_argument("--output", default="")
     args = parser.parse_args()
 
-    status_path = Path(args.status)
-    if args.mode == "flash":
-        _elevated_flash_main(
-            image_path=Path(args.image),
-            disk_number=args.disk,
-            status_path=status_path,
-            dtb_backup_dir=Path(args.dtb_dir) if args.dtb_dir else None,
-        )
-    elif args.mode == "snapshot":
-        _elevated_snapshot_main(
-            disk_number=args.disk,
-            output_gz_path=Path(args.output),
-            status_path=status_path,
-        )
+    _elevated_snapshot_main(
+        disk_number=args.disk,
+        output_gz_path=Path(args.output),
+        status_path=Path(args.status),
+    )
 
 
 if __name__ == "__main__":

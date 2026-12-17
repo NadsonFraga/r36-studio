@@ -649,10 +649,10 @@
               </div>
             </div>
 
-            <!-- Step 2: Flash New OS -->
+            <!-- Step 2: Flash New OS (Assisted Rufus / Raspberry Pi Imager) -->
             <div id="wiz-panel-2" class="surface-card stack-md hidden">
               <div class="wiz-head">
-                <strong>Etapa 2 · Escolher e gravar novo SO</strong>
+                <strong>Etapa 2 · Preparar e gravar novo SO (Rufus / Imager)</strong>
                 <span id="wiz-s2-status" class="field-chip">Pendente</span>
               </div>
               <div class="wiz-row">
@@ -660,18 +660,14 @@
                 <button id="btn-wiz-pick-image" class="btn btn-surface btn-sm">Escolher...</button>
                 <button id="btn-wiz-goto-catalog" class="btn btn-surface btn-sm">Baixar do Catálogo ›</button>
               </div>
-              <div class="wiz-row">
-                <select id="wiz-disk-select" class="dt-select grow"><option value="">Cartão SD removível...</option></select>
-                <button id="btn-wiz-refresh-disks" class="btn btn-surface btn-icon-sm" title="Atualizar unidades">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
-                </button>
+              <div class="small muted">
+                A gravação física é feita via <strong>Rufus</strong> ou <strong>Raspberry Pi Imager</strong> (mais seguro contra corrupção no Windows), com backup de DTB, <code>diskpart clean</code> e injeção verificada guiados pelo R36Studio.
               </div>
-              <label class="dt-chk"><input type="checkbox" id="wiz-auto-dtb" checked /><span>Proteger e injetar DTB automaticamente</span></label>
               <div class="wiz-footer">
                 <button id="btn-wiz-back-2" class="btn btn-ghost btn-sm">‹ Voltar</button>
                 <div style="display:flex; gap:8px;">
                   <button id="btn-wiz-skip-2" class="btn btn-ghost btn-sm">Já gravei · Avançar ›</button>
-                  <button id="btn-wiz-run-2" class="btn btn-white">Gravar no SD</button>
+                  <button id="btn-wiz-run-2" class="btn btn-white">Abrir Fluxo Assistido ›</button>
                 </div>
               </div>
             </div>
@@ -867,31 +863,53 @@
 
             <div id="os-tab-flash-pane" class="hidden stack-md">
               <div class="surface-card stack-md">
-                <div class="group-divider"><span>1. Imagem do Sistema (.img, .img.gz, .img.xz ou .zip)</span></div>
+                <div class="group-divider"><span>1. Imagem do Sistema e Cartão SD de Destino</span></div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <input type="text" id="os-flash-image-input" class="dt-input grow" placeholder="Escolha uma imagem baixada ou uma Cópia do Sistema (.img.gz)..." readonly />
+                  <input type="text" id="os-flash-image-input" class="dt-input grow" placeholder="Escolha uma imagem baixada (.img, .img.gz, .img.xz ou .zip)..." readonly />
                   <button id="btn-os-pick-image" class="btn btn-surface btn-sm">Escolher imagem...</button>
+                  <button id="btn-os-copy-image-path" class="btn btn-ghost btn-sm">Copiar caminho</button>
                 </div>
-
-                <div class="group-divider"><span>2. Cartão SD de Destino (somente unidades removíveis)</span></div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                   <select id="os-flash-disk-select" class="dt-select grow">
-                    <option value="">Carregando cartões SD removíveis...</option>
+                    <option value="">Carregando cartões SD externos...</option>
                   </select>
-                  <button id="btn-os-refresh-disks" class="btn btn-surface btn-icon-sm" title="Atualizar unidades removíveis">
+                  <button id="btn-os-refresh-disks" class="btn btn-surface btn-icon-sm" title="Atualizar unidades e gravadores">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
                   </button>
                 </div>
 
-                <div class="group-divider"><span>3. Proteção de Tela (DTB)</span></div>
-                <div class="stack-sm">
-                  <label class="dt-chk"><input type="checkbox" id="os-flash-backup-dtb" checked /><span>Fazer backup automático dos arquivos .dtb antes de gravar</span></label>
-                  <label class="dt-chk"><input type="checkbox" id="os-flash-inject-dtb" checked /><span>Injetar .dtb automaticamente após gravar (evita tela preta)</span></label>
+                <div class="group-divider"><span>2. Preparar Cartão SD (Recomendado antes de gravar)</span></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <button id="btn-os-prepare-dtb" class="btn btn-surface btn-sm">Backup de DTB + boot.ini / extlinux</button>
+                  <button id="btn-os-prepare-clean" class="btn btn-ghost btn-sm sd-doc-danger-btn">Limpar Disco (diskpart clean)</button>
+                  <span id="os-prepare-status" class="small muted"></span>
                 </div>
 
+                <div class="group-divider"><span>3. Gravar com Ferramenta Externa (Rufus ou Raspberry Pi Imager)</span></div>
+                <div id="os-external-flashers-box" class="stack-sm">
+                  <div class="empty-inline">Detectando Rufus e Raspberry Pi Imager...</div>
+                </div>
+                <div class="sd-doc-alert warn">
+                  <strong>Importante durante a gravação:</strong> se o Windows exibir uma janela dizendo <em>"Você precisa formatar o disco na unidade X:"</em> (partição Linux ext4), clique sempre em <strong>Cancelar</strong>.
+                </div>
+
+                <div class="group-divider"><span>4. Pós-Gravação (Antes e Depois do 1º Boot no R36S)</span></div>
+                <div class="small muted">
+                  Se a nova partição <code>BOOT</code> não aparecer logo após fechar o Rufus, desconecte e reconecte o leitor de SD ou clique em <strong>Reescanear SD</strong> / <strong>Partições SD</strong>.
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <select id="os-dtb-backup-select" class="dt-select grow">
+                    <option value="">Selecione um backup de DTB (se precisar injetar)...</option>
+                  </select>
+                  <button id="btn-os-inject-dtb" class="btn btn-surface btn-sm">Verificar &amp; Injetar DTB</button>
+                </div>
+                <div id="os-dtb-inject-feedback" class="hidden"></div>
                 <div class="backup-action-bar" style="padding:10px 0 0; border-top:1px solid var(--border); background:transparent;">
-                  <span class="small muted">Discos internos e C: são bloqueados automaticamente.</span>
-                  <button id="btn-os-start-flash" class="btn btn-white">Gravar Sistema no Cartão SD</button>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button id="btn-os-rescan-sd" class="btn btn-surface btn-sm">Reescanear SD</button>
+                    <button id="btn-os-goto-doctor" class="btn btn-ghost btn-sm">Abrir Partições SD ›</button>
+                  </div>
+                  <button id="btn-os-eject-sd" class="btn btn-white btn-sm">Ejetar SD com Segurança</button>
                 </div>
               </div>
             </div>

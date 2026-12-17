@@ -1309,6 +1309,7 @@ function renderOsTab() {
   if (state.osTab === "flash") {
     flashPane.classList.remove("hidden");
     loadRemovableDisks();
+    loadAssistedFlashers();
     pollOsJobs();
     return;
   }
@@ -1674,41 +1675,214 @@ async function startOsImageDownload(url, filename) {
   }
 }
 
-async function startOsFlash() {
-  const imagePath = document.getElementById("os-flash-image-input").value.trim();
-  const diskVal = document.getElementById("os-flash-disk-select").value;
-  if (!imagePath) { showToast("Escolha uma imagem (.img, .img.gz, .img.xz ou .zip) primeiro."); return; }
-  if (diskVal === "") { showToast("Selecione o cartão SD removível de destino."); return; }
-  const diskNum = Number(diskVal);
-  const autoBackupDtb = document.getElementById("os-flash-backup-dtb").checked;
-  const autoInjectDtb = document.getElementById("os-flash-inject-dtb").checked;
+let _assistedFlashers = null;
 
-  const ok = await askConfirm(
-    "Gravar Sistema no Cartão SD",
-    `ATENÇÃO: Todos os dados do Disco ${diskNum} serão apagados para gravar o novo sistema. Deseja continuar?`,
-    "Gravar Agora"
-  );
-  if (!ok) return;
-
+async function loadAssistedFlashers() {
+  const box = document.getElementById("os-external-flashers-box");
+  if (!box) return;
   try {
-    state.osFlashActive = true;
-    await api("/api/os/flash", {
+    _assistedFlashers = await api("/api/os/flashers");
+    renderAssistedFlashersUI();
+  } catch (err) {
+    box.innerHTML = `<div class="empty-inline">Erro ao detectar gravadores externos: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderAssistedFlashersUI() {
+  const box = document.getElementById("os-external-flashers-box");
+  const dtbSel = document.getElementById("os-dtb-backup-select");
+  if (!box || !_assistedFlashers) return;
+
+  const r = _assistedFlashers.rufus || {};
+  const rpi = _assistedFlashers.rpi_imager || {};
+
+  box.innerHTML = `
+    <div class="sd-doc-part">
+      <div style="min-width:0; flex:1;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong class="small">Rufus (Recomendado no Windows)</strong>
+          <span class="sd-doc-badge ${r.installed ? "sev-ok" : "sev-info"}">${r.installed ? `Detectado · ${escapeHtml(r.name)}` : "Não detectado"}</span>
+        </div>
+        <div class="small muted" style="margin-top:3px;">
+          ${r.installed ? escapeHtml(r.path) : "Baixe o executável portátil oficial para tools/rufus/ em 1 clique ou manualmente em rufus.ie."}
+        </div>
+      </div>
+      <div style="display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap;">
+        ${
+          r.installed
+            ? `<button class="btn btn-white btn-sm" id="btn-launch-rufus">Abrir no Rufus + Destacar Imagem</button>`
+            : `<button class="btn btn-white btn-sm" id="btn-download-rufus">Baixar Rufus Portátil</button>
+               <button class="btn btn-ghost btn-sm" data-open-url="${escapeHtml(r.download_url || "https://rufus.ie/")}">rufus.ie ↗</button>`
+        }
+      </div>
+    </div>
+    <div class="sd-doc-part">
+      <div style="min-width:0; flex:1;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong class="small">Raspberry Pi Imager</strong>
+          <span class="sd-doc-badge ${rpi.installed ? "sev-ok" : "sev-info"}">${rpi.installed ? "Instalado" : "Opcional"}</span>
+        </div>
+        <div class="small muted" style="margin-top:3px;">
+          ${rpi.installed ? escapeHtml(rpi.path) : "Alternativa oficial recomendada pela comunidade ArkOS/dArkOS (inclui verificação pós-gravação)."}
+        </div>
+      </div>
+      <div style="display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap;">
+        ${
+          rpi.installed
+            ? `<button class="btn btn-surface btn-sm" id="btn-launch-rpi-imager">Abrir no Raspberry Pi Imager</button>`
+            : `<button class="btn btn-surface btn-sm" data-open-url="${escapeHtml(rpi.download_url || "https://www.raspberrypi.com/software/")}">Baixar Imager ↗</button>`
+        }
+      </div>
+    </div>
+  `;
+
+  box.querySelectorAll("[data-open-url]").forEach((b) => {
+    b.addEventListener("click", () => openExternalUrl(b.dataset.openUrl));
+  });
+  const btnLaunchRufus = document.getElementById("btn-launch-rufus");
+  if (btnLaunchRufus) btnLaunchRufus.addEventListener("click", () => launchAssistedFlasher("rufus"));
+  const btnDlRufus = document.getElementById("btn-download-rufus");
+  if (btnDlRufus) btnDlRufus.addEventListener("click", () => downloadPortableRufus(btnDlRufus));
+  const btnLaunchRpi = document.getElementById("btn-launch-rpi-imager");
+  if (btnLaunchRpi) btnLaunchRpi.addEventListener("click", () => launchAssistedFlasher("rpi_imager"));
+
+  if (dtbSel) {
+    const backups = _assistedFlashers.dtb_backups || [];
+    const prevVal = dtbSel.value;
+    if (!backups.length) {
+      dtbSel.innerHTML = `<option value="">Nenhum backup de DTB encontrado em backups/</option>`;
+    } else {
+      dtbSel.innerHTML = backups
+        .map((b) => `<option value="${escapeHtml(b.path)}">${escapeHtml(b.name)} (${escapeHtml(b.created_display)} · ${escapeHtml((b.dtb_files || []).join(", "))})</option>`)
+        .join("");
+      if (prevVal && backups.some((b) => b.path === prevVal)) dtbSel.value = prevVal;
+    }
+  }
+}
+
+async function downloadPortableRufus(btn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Baixando Rufus...";
+  try {
+    const res = await api("/api/os/flashers/download-rufus", { method: "POST" });
+    showToast(`Rufus portátil baixado: ${res.name}`);
+    await loadAssistedFlashers();
+  } catch (err) {
+    showToast(err.message);
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function prepareAssistedFlashDtb() {
+  const statusEl = document.getElementById("os-prepare-status");
+  if (!state.bootRoot) {
+    showToast("Nenhuma partição BOOT detectada agora. Conecte o SD ou reescaneie primeiro.");
+    return;
+  }
+  try {
+    const res = await api("/api/os/flashers/prepare", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ boot_root: state.bootRoot }),
+    });
+    if (statusEl) {
+      statusEl.textContent = `Backup salvo (${(res.dtb_files || []).join(", ")})`;
+    }
+    showToast(`Backup pré-flash salvo em ${res.backup_dir}`);
+    await loadAssistedFlashers();
+    const dtbSel = document.getElementById("os-dtb-backup-select");
+    if (dtbSel && res.backup_dir) dtbSel.value = res.backup_dir;
+  } catch (err) {
+    showToast(`Erro no backup de DTB: ${err.message}`);
+  }
+}
+
+async function prepareAssistedFlashClean() {
+  const diskVal = document.getElementById("os-flash-disk-select")?.value;
+  if (!diskVal) {
+    showToast("Selecione um cartão SD na Etapa 1 primeiro.");
+    return;
+  }
+  const diskNum = Number(diskVal);
+  // Ensure _sdDoctorDisks is loaded so cleanSdDoctorDisk has full metadata + >256GiB guard
+  const res = await api("/api/sd-doctor/disks");
+  _sdDoctorDisks = res.disks || [];
+  await cleanSdDoctorDisk(diskNum);
+  await loadRemovableDisks();
+}
+
+async function launchAssistedFlasher(tool) {
+  const imagePath = document.getElementById("os-flash-image-input")?.value.trim() || "";
+  try {
+    const res = await api("/api/os/flashers/launch", {
+      method: "POST",
+      body: JSON.stringify({ tool, image_path: imagePath, reveal_image: true }),
+    });
+    showToast(res.message || "Gravador externo aberto!");
+  } catch (err) {
+    showToast(`Erro ao abrir gravador: ${err.message}`);
+  }
+}
+
+async function injectAssistedDtb(allowMismatch = false) {
+  const dtbDir = document.getElementById("os-dtb-backup-select")?.value || "";
+  const fb = document.getElementById("os-dtb-inject-feedback");
+  if (!dtbDir) {
+    showToast("Selecione um backup de DTB primeiro.");
+    return;
+  }
+  if (!state.bootRoot) {
+    showToast("Partição BOOT não detectada. Clique em 'Reescanear SD' ou reconecte o leitor de SD.");
+    return;
+  }
+  try {
+    const res = await api("/api/os/flashers/inject-dtb", {
+      method: "POST",
       body: JSON.stringify({
-        image_path: imagePath,
-        disk_number: diskNum,
-        boot_root: state.bootRoot || null,
-        auto_backup_dtb: autoBackupDtb,
-        auto_inject_dtb: autoInjectDtb,
+        dtb_backup_dir: dtbDir,
+        boot_root: state.bootRoot,
+        allow_mismatch: allowMismatch,
       }),
     });
-    showToast("Confirme a permissão de Administrador (UAC) para iniciar a gravação.");
-    await pollOsJobs();
-    ensureOsJobsPolling();
+    if (res.needs_confirmation && !res.injected) {
+      const c = res.compatibility || {};
+      const warnList = (c.warnings || []).map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+      if (fb) {
+        fb.classList.remove("hidden");
+        fb.innerHTML = `
+          <div class="sd-doc-alert ${c.severity === "danger" ? "danger" : "warn"} stack-sm">
+            <strong>Atenção — Injeção de DTB pausada por segurança:</strong>
+            <ul style="margin:4px 0 6px 18px;">${warnList}</ul>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-ghost btn-sm sd-doc-danger-btn" id="btn-force-inject-dtb">Injetar Mesmo Assim</button>
+              <button class="btn btn-surface btn-sm" id="btn-cancel-inject-dtb">Cancelar (Manter DTB da Nova Imagem)</button>
+            </div>
+          </div>
+        `;
+        document.getElementById("btn-force-inject-dtb")?.addEventListener("click", () => injectAssistedDtb(true));
+        document.getElementById("btn-cancel-inject-dtb")?.addEventListener("click", () => fb.classList.add("hidden"));
+      }
+      return;
+    }
+    if (fb) fb.classList.add("hidden");
+    showToast(`DTB injetado em ${state.bootRoot}: ${(res.injected_files || []).join(", ")}`);
   } catch (err) {
-    state.osFlashActive = false;
-    showToast(`Erro ao iniciar gravação: ${err.message}`);
+    showToast(`Erro ao injetar DTB: ${err.message}`);
+  }
+}
+
+async function copyAssistedImagePath() {
+  const imagePath = document.getElementById("os-flash-image-input")?.value.trim() || "";
+  if (!imagePath) {
+    showToast("Nenhuma imagem selecionada para copiar.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(imagePath);
+    showToast("Caminho da imagem copiado para a área de transferência!");
+  } catch {
+    showToast(imagePath);
   }
 }
 
@@ -4400,42 +4574,19 @@ async function runWizardStep1() {
 }
 
 async function runWizardStep2() {
-  const imagePath = document.getElementById("wiz-image-input").value.trim();
-  const diskVal = document.getElementById("wiz-disk-select").value;
-  if (!imagePath) { showToast("Escolha ou baixe uma imagem de SO primeiro."); return; }
-  if (diskVal === "") { showToast("Selecione o cartão SD removível."); return; }
-  const diskNum = Number(diskVal);
-  const autoDtb = !!document.getElementById("wiz-auto-dtb")?.checked;
-  const ok = await askConfirm(
-    "Gravar Novo SO no Cartão SD",
-    `Todos os dados do Disco ${diskNum} serão apagados para instalar o novo sistema. Confirma?`,
-    "Gravar Agora"
-  );
-  if (!ok) return;
-  try {
-    state.osFlashActive = true;
-    const job = await api("/api/os/flash", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        image_path: imagePath,
-        disk_number: diskNum,
-        boot_root: state.bootRoot || null,
-        auto_backup_dtb: autoDtb,
-        auto_inject_dtb: autoDtb,
-      }),
-    });
+  const imagePath = document.getElementById("wiz-image-input")?.value.trim() || "";
+  if (imagePath) {
+    const flashInput = document.getElementById("os-flash-image-input");
+    if (flashInput) flashInput.value = imagePath;
     const ws = state.wizard || loadWizardState();
     ws.imagePath = imagePath;
-    ws.pendingFlashJobId = job.id;
     saveWizardState(ws);
-    showToast("Confirme o UAC para iniciar a gravação.");
-    await pollOsJobs();
-    ensureOsJobsPolling();
-  } catch (err) {
-    state.osFlashActive = false;
-    showToast(`Erro ao gravar: ${err.message}`);
   }
+  setSystemSubtab("os");
+  state.osTab = "flash";
+  document.querySelectorAll("[data-os-tab]").forEach((t) => t.classList.toggle("active", t.dataset.osTab === "flash"));
+  renderOsTab();
+  showToast("Siga as 4 etapas do Fluxo Assistido (Rufus / Raspberry Pi Imager) e volte ao Assistente após gravar.");
 }
 
 async function runWizardStep4() {
@@ -5173,7 +5324,7 @@ function wireEvents() {
     document.querySelectorAll("[data-os-tab]").forEach((t) => t.classList.toggle("active", t.dataset.osTab === "compatible"));
     renderOsTab();
   });
-  document.getElementById("btn-wiz-refresh-disks").addEventListener("click", loadWizardDisks);
+  document.getElementById("btn-wiz-refresh-disks")?.addEventListener("click", loadWizardDisks);
   document.getElementById("btn-wiz-back-3").addEventListener("click", () => setWizardStep(2));
   document.getElementById("btn-wiz-eject").addEventListener("click", ejectSdCard);
   document.getElementById("btn-wiz-next-3").addEventListener("click", async () => {
@@ -5239,8 +5390,26 @@ function wireEvents() {
     const p = await pickFile("Selecionar imagem de Sistema (.img, .img.gz, .img.xz, .zip)", "image");
     if (p) document.getElementById("os-flash-image-input").value = p;
   });
-  document.getElementById("btn-os-refresh-disks").addEventListener("click", loadRemovableDisks);
-  document.getElementById("btn-os-start-flash").addEventListener("click", startOsFlash);
+  document.getElementById("btn-os-refresh-disks")?.addEventListener("click", async () => {
+    await loadRemovableDisks();
+    await loadAssistedFlashers();
+  });
+  document.getElementById("btn-os-copy-image-path")?.addEventListener("click", copyAssistedImagePath);
+  document.getElementById("btn-os-prepare-dtb")?.addEventListener("click", prepareAssistedFlashDtb);
+  document.getElementById("btn-os-prepare-clean")?.addEventListener("click", prepareAssistedFlashClean);
+  document.getElementById("btn-os-inject-dtb")?.addEventListener("click", () => injectAssistedDtb(false));
+  document.getElementById("btn-os-rescan-sd")?.addEventListener("click", async () => {
+    await scanDrives();
+    await loadRemovableDisks();
+    await loadAssistedFlashers();
+    showToast("Cartão SD reescaneado.");
+  });
+  document.getElementById("btn-os-goto-doctor")?.addEventListener("click", () => {
+    state.osTab = "doctor";
+    document.querySelectorAll("[data-os-tab]").forEach((t) => t.classList.toggle("active", t.dataset.osTab === "doctor"));
+    renderOsTab();
+  });
+  document.getElementById("btn-os-eject-sd")?.addEventListener("click", ejectSdCard);
   const btnSdDocRefresh = document.getElementById("btn-sd-doctor-refresh");
   if (btnSdDocRefresh) btnSdDocRefresh.addEventListener("click", loadSdDoctorDisks);
   document.querySelectorAll("#os-tab-doctor-pane [data-open-url]").forEach((btn) => {
