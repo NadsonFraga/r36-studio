@@ -127,23 +127,29 @@ $ESUDO mkdir -p "$TOOLS_DIR/PortMaster/libs"
 $ESUDO mv "$TMP_LIBS/"*.squashfs "$TOOLS_DIR/PortMaster/libs/" 2>/dev/null || true
 rm -rf "$TMP_LIBS"
 
-# Fix PortMaster 2025/2026 ARG_MAX (E2BIG) crash on R36S Clones (K36 / play_joystick)
-# Without this guard, control.txt loads all 472 KB of gamecontrollerdb.txt into $sdl_controllerconfig (>128 KB kernel limit).
+# Universal PortMaster 2025/2026 ARG_MAX (E2BIG) guard across ALL RK3326 handhelds (Original R36S, R36H, K36, SoySauce, G80C)
+# Prevents 472 KB gamecontrollerdb.txt from overflowing Linux 128 KB env limit while preserving the active device's gamepad(s).
 CTRL_FILE="$TOOLS_DIR/PortMaster/control.txt"
 GCDB_FILE="$TOOLS_DIR/PortMaster/gamecontrollerdb.txt"
 PLAY_LINE="19000f6a706c61795f6a6f7973746900,play_joystick,a:b0,b:b1,x:b2,y:b3,back:b8,guide:b10,start:b9,leftstick:b11,rightstick:b12,leftshoulder:b4,rightshoulder:b5,dpup:b14,dpdown:b15,dpleft:b16,dpright:b17,leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:b6,righttrigger:b7,crc:6a0f,platform:Linux"
 if [ -f "$GCDB_FILE" ] && ! grep -q "19000f6a706c61795f6a6f7973746900" "$GCDB_FILE" 2>/dev/null; then
   printf "\n%s\n" "$PLAY_LINE" | $ESUDO tee -a "$GCDB_FILE" >/dev/null
 fi
-if [ -f "$CTRL_FILE" ] && ! grep -q "R36STUDIO_ARGMAX_GUARD" "$CTRL_FILE" 2>/dev/null; then
+if [ -f "$CTRL_FILE" ] && ! grep -q "R36STUDIO_ARGMAX_GUARD_V2" "$CTRL_FILE" 2>/dev/null; then
   $ESUDO python3 - "$CTRL_FILE" << 'PYEOF' 2>/dev/null || true
 import sys
 p = sys.argv[1]
 txt = open(p, "r", encoding="utf-8", errors="ignore").read()
 old = 'sdl_controllerconfig="$(< "${SDL_GAMECONTROLLERCONFIG_FILE}")"'
-new = '''# R36STUDIO_ARGMAX_GUARD: prevent 472KB gamecontrollerdb.txt from overflowing Linux 128KB env var limit on clones
+new = '''# R36STUDIO_ARGMAX_GUARD_V2: universal ARG_MAX protection for all RK3326 gamepads (Original & Clones)
   if [ "$(wc -c < "${SDL_GAMECONTROLLERCONFIG_FILE}" 2>/dev/null || echo 0)" -gt 65536 ]; then
-    sdl_controllerconfig="$(grep -i 'play_joystick' "${SDL_GAMECONTROLLERCONFIG_FILE}" 2>/dev/null | head -n 1)"
+    _r36_pad_pat="$(for _js in /sys/class/input/js*/device/name; do [ -r "$_js" ] && cat "$_js"; done 2>/dev/null | tr '\n' '|' | sed 's/|$//')"
+    if [ -n "$_r36_pad_pat" ]; then
+      sdl_controllerconfig="$(grep -iE "$_r36_pad_pat" "${SDL_GAMECONTROLLERCONFIG_FILE}" 2>/dev/null | head -n 8)"
+    fi
+    if [ -z "$sdl_controllerconfig" ]; then
+      sdl_controllerconfig="$(grep -iE 'OpenSimHardware|GO-Super|retrogame_joypad|play_joystick|odroidgo|r36s|rg351|rk3326' "${SDL_GAMECONTROLLERCONFIG_FILE}" 2>/dev/null | head -n 16)"
+    fi
   else
     sdl_controllerconfig="$(< "${SDL_GAMECONTROLLERCONFIG_FILE}")"
   fi'''

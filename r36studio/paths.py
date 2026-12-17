@@ -40,6 +40,10 @@ def get_database_dir() -> Path:
     return get_app_root() / "database"
 
 
+def get_user_state_path() -> Path:
+    return get_database_dir() / "user_state.json"
+
+
 def get_backups_dir() -> Path:
     path = get_app_root() / "backups"
     path.mkdir(parents=True, exist_ok=True)

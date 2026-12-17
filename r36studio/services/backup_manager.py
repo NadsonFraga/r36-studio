@@ -19,13 +19,42 @@ from r36studio.services.dtb_analyzer import DtbAnalyzer
 from r36studio.services.profile_manager import ProfileManager
 from r36studio.services.rom_library import RomLibraryService
 
-SAVE_EXTS = {".srm", ".sav", ".rtc", ".state", ".st0", ".st1", ".st2", ".st3", ".st4", ".st5", ".mcr", ".mcd", ".eep", ".fla", ".sra"}
+SAVE_EXTS = {
+    ".srm", ".sav", ".rtc", ".state", ".st0", ".st1", ".st2", ".st3", ".st4", ".st5",
+    ".mcr", ".mcd", ".eep", ".fla", ".sra",
+    ".dsv", ".dss", ".ppst", ".mpk", ".nv", ".hi", ".sram", ".brm", ".vmu",
+}
+SAVE_PATH_FRAGMENTS = (
+    "/ppsspp/psp/savedata/",
+    "/ppsspp/psp/ppsspp_state/",
+    "/savestates/",
+    "/vmu/",
+    "/nvram/",
+    "/hi/",
+)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 VIDEO_EXTS = {".mp4", ".avi", ".mkv", ".webm", ".mov"}
 DTB_BOOT_NAMES = {"boot.ini", "extlinux.conf", "config.ini", "uenv.txt"}
 
 MANIFEST_FILENAME = "r36studio_backup.json"
 UNTRUSTED_HW_STATES = {"", "unknown", "ambiguous"}
+
+
+def is_save_file(rel_posix_path: str, filename: str, console_id: str = "") -> bool:
+    """Return True if a file inside a console folder is an emulator save or savestate."""
+    low_name = (filename or "").lower()
+    ext = os.path.splitext(low_name)[1]
+    if ext in SAVE_EXTS or ".state" in low_name:
+        return True
+    wrapped = "/" + rel_posix_path.replace("\\", "/").strip("/").lower() + "/"
+    if any(frag in wrapped for frag in SAVE_PATH_FRAGMENTS):
+        return True
+    cid = (console_id or "").strip().lower()
+    if cid == "nds" and "/backup/" in wrapped:
+        return True
+    if cid == "dreamcast" and (low_name.endswith(".a1.bin") or low_name.endswith(".a2.bin")):
+        return True
+    return False
 
 
 class MediaMismatchError(RuntimeError):
@@ -122,7 +151,7 @@ def _scan_dir_stats(path: Path) -> tuple[int, int]:
     return files_cnt, total_bytes
 
 
-def _scan_console_breakdown(path: Path) -> dict[str, int]:
+def _scan_console_breakdown(path: Path, console_id: str = "") -> dict[str, int]:
     """Split a console directory into roms/other, images, videos, and save files."""
     roms_bytes = 0
     images_bytes = 0
@@ -138,7 +167,8 @@ def _scan_console_breakdown(path: Path) -> dict[str, int]:
             "total_bytes": 0,
             "file_count": 0,
         }
-    stack = [str(path)]
+    root_str = str(path)
+    stack = [root_str]
     while stack:
         cur = stack.pop()
         try:
@@ -152,12 +182,13 @@ def _scan_console_breakdown(path: Path) -> dict[str, int]:
                         except OSError:
                             continue
                         file_count += 1
+                        rel = os.path.relpath(e.path, root_str).replace("\\", "/")
                         ext = os.path.splitext(e.name.lower())[1]
                         if ext in VIDEO_EXTS:
                             videos_bytes += sz
                         elif ext in IMAGE_EXTS:
                             images_bytes += sz
-                        elif ext in SAVE_EXTS or ".state" in e.name.lower():
+                        elif is_save_file(rel, e.name, console_id):
                             saves_bytes += sz
                         else:
                             roms_bytes += sz
@@ -260,7 +291,7 @@ class BackupManagerService:
                 cdir = rom_base / s["folder"]
                 if not cdir.is_dir():
                     continue
-                bd = _scan_console_breakdown(cdir)
+                bd = _scan_console_breakdown(cdir, s["id"])
                 total_saves_bytes += bd["saves_bytes"]
                 consoles.append(
                     {
@@ -458,22 +489,28 @@ class BackupManagerService:
             included_consoles: list[dict[str, Any]] = []
             dtb_names: list[str] = []
 
-            def _add_tree(src_dir: Path, prefix: str, skip_imgs: bool = False, skip_vids: bool = False, only_saves: bool = False) -> int:
+            def _add_tree(
+                src_dir: Path,
+                prefix: str,
+                skip_imgs: bool = False,
+                skip_vids: bool = False,
+                only_saves: bool = False,
+                console_id: str = "",
+            ) -> int:
                 added = 0
                 if not src_dir.is_dir():
                     return 0
                 for root, _dirs, files in os.walk(src_dir):
                     for fname in files:
+                        fp = Path(root) / fname
+                        rel = str(fp.relative_to(src_dir)).replace("\\", "/")
                         ext = os.path.splitext(fname.lower())[1]
-                        is_save = ext in SAVE_EXTS or ".state" in fname.lower()
-                        if only_saves and not is_save:
+                        if only_saves and not is_save_file(rel, fname, console_id):
                             continue
                         if skip_imgs and ext in IMAGE_EXTS:
                             continue
                         if skip_vids and ext in VIDEO_EXTS:
                             continue
-                        fp = Path(root) / fname
-                        rel = str(fp.relative_to(src_dir)).replace("\\", "/")
                         plan.append((fp, f"{prefix}/{rel}"))
                         added += 1
                 return added
@@ -517,7 +554,12 @@ class BackupManagerService:
             if "saves" in selected_modules and rom_base:
                 save_added = _add_tree(rom_base / "savestates", "saves/savestates")
                 for cid, s in sys_map.items():
-                    save_added += _add_tree(rom_base / s["folder"], f"saves/consoles/{cid}", only_saves=True)
+                    save_added += _add_tree(
+                        rom_base / s["folder"],
+                        f"saves/consoles/{cid}",
+                        only_saves=True,
+                        console_id=cid,
+                    )
                 if save_added > 0:
                     included_modules.append("saves")
 
@@ -736,8 +778,16 @@ class BackupManagerService:
                             con_counts[child.name.lower()] = cnt
                             con_sizes[child.name.lower()] = sz
             else:
-                # Also recognize plain backup folders (like Desktop\Backup\famicom, sfc, nes!)
-                catalog_ids = {s["id"].lower() for s in self.profile_manager.list_profiles()[0].get("systems", [])}
+                # Recognize plain backup folders across ALL OS profiles (ArkOS, ROCKNIX, AmberELEC, EmuELEC)
+                catalog_ids: set[str] = set()
+                for prof in self.profile_manager.list_profiles():
+                    for s in prof.get("systems", []):
+                        sid = str(s.get("id") or "").lower()
+                        sfold = str(s.get("folder") or "").lower()
+                        if sid:
+                            catalog_ids.add(sid)
+                        if sfold:
+                            catalog_ids.add(sfold)
                 for child in src.iterdir():
                     if child.is_dir() and child.name.lower() in catalog_ids and child.name.lower() != "ports":
                         cnt, sz = _scan_dir_stats(child)
