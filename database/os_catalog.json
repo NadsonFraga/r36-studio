@@ -12,11 +12,38 @@
     },
     {
       "id": "arkos4clone",
-      "name": "ArkOS4Clone (lcdyk0517)",
+      "name": "ArkOS4Clone / dArkOS4Clone (lcdyk0517)",
       "target_hardware": ["clone_k36"],
       "status": "recommended_clone",
-      "summary": "Build comunitária do ArkOS feita especificamente para clones R36S / K36 (placas EmuELEC), com dtb_selector e correção de controles/áudio.",
+      "summary": "Build comunitária para clones R36S / K36 (incluindo variante dArkOS com script de expansão corrigido para tipo 0x07 e detecção dinâmica de SD), dtb_selector e correção de controles/áudio.",
       "homepage": "https://github.com/lcdyk0517/arkos4clone",
+      "profile_id": "arkos"
+    },
+    {
+      "id": "darkos_official",
+      "name": "dArkOS (Oficial — christianhaitian)",
+      "target_hardware": ["original_r36s"],
+      "status": "compatible_original",
+      "summary": "Sucessor moderno do ArkOS baseado em Debian Trixie para consoles RK3326 originais. Aviso: limpe o SD com diskpart clean antes de gravar e use o Diagnóstico de Partições SD caso EASYROMS volte sem letra no Windows.",
+      "homepage": "https://github.com/christianhaitian/dArkOS",
+      "profile_id": "arkos"
+    },
+    {
+      "id": "darkos_re_r36",
+      "name": "dArkOSRE-R36 (southoz)",
+      "target_hardware": ["original_r36s", "clone_k36"],
+      "status": "compatible_clone",
+      "summary": "Build comunitária do dArkOS com seletor de modelos/DTBs para R36S originais, SoySauce e clones G80C/G80CA/G80D/V12. Verifique a lista de placas suportadas e use o Diagnóstico de Partições SD após o 1º boot.",
+      "homepage": "https://github.com/southoz/dArkOSRE-R36",
+      "profile_id": "arkos"
+    },
+    {
+      "id": "darkos_en_r36s",
+      "name": "dArkOSen-R36S (djparentx)",
+      "target_hardware": ["original_r36s", "clone_k36"],
+      "status": "compatible_clone",
+      "summary": "Build comunitária pré-configurada do dArkOS com cores atualizados e seletor de DTBs para R36S originais e clones suportados (G80C/G80CA/V12/SoySauce).",
+      "homepage": "https://github.com/djparentx/dArkOSen-R36S",
       "profile_id": "arkos"
     },
     {

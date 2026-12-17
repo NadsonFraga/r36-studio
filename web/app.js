@@ -1290,13 +1290,20 @@ function renderOsTab() {
   const listPane = document.getElementById("os-tab-list-pane");
   const ghPane = document.getElementById("os-tab-github-pane");
   const flashPane = document.getElementById("os-tab-flash-pane");
+  const doctorPane = document.getElementById("os-tab-doctor-pane");
 
   listPane.classList.add("hidden");
   ghPane.classList.add("hidden");
   flashPane.classList.add("hidden");
+  if (doctorPane) doctorPane.classList.add("hidden");
 
   if (state.osTab === "github") {
     ghPane.classList.remove("hidden");
+    return;
+  }
+  if (state.osTab === "doctor") {
+    if (doctorPane) doctorPane.classList.remove("hidden");
+    loadSdDoctorDisks();
     return;
   }
   if (state.osTab === "flash") {
@@ -1408,6 +1415,225 @@ function renderOsTab() {
 
 let _osJobsTimer = null;
 const _osNotifiedJobs = {};
+let _sdDoctorDisks = [];
+
+async function loadSdDoctorDisks() {
+  const container = document.getElementById("sd-doctor-disks-container");
+  if (!container) return;
+  container.innerHTML = `<div class="empty-inline">Escaneando discos externos USB/SD...</div>`;
+  try {
+    const res = await api("/api/sd-doctor/disks");
+    _sdDoctorDisks = res.disks || [];
+    renderSdDoctorUI();
+  } catch (err) {
+    container.innerHTML = `<div class="empty-inline">Erro ao listar discos: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderSdDoctorUI() {
+  const container = document.getElementById("sd-doctor-disks-container");
+  if (!container) return;
+  if (!_sdDoctorDisks.length) {
+    container.innerHTML = `<div class="empty-inline">Nenhum cartão SD ou unidade externa USB detectado. Conecte seu leitor de cartão SD e clique em Atualizar Discos.</div>`;
+    return;
+  }
+
+  container.innerHTML = _sdDoctorDisks
+    .map((d) => {
+      const letters = (d.drive_letters || []).join(", ") || "nenhuma letra";
+      const capAdv = d.capacity_advisory;
+      const parts = d.partitions || [];
+
+      const alertsHtml = [
+        d.is_large_external_disk
+          ? `<div class="sd-doc-alert warn"><strong>Disco acima de 256 GiB (${formatBytes(d.size_bytes)}):</strong> se for um cartão microSD de 512 GB/1 TB tudo bem, mas redobre a atenção para não confundir com um HD/SSD externo USB.</div>`
+          : "",
+        capAdv
+          ? `<div class="sd-doc-alert warn"><strong>${escapeHtml(capAdv.title)}:</strong> ${escapeHtml(capAdv.message)} <span class="muted">${escapeHtml(capAdv.disclaimer)}</span></div>`
+          : "",
+        d.ghost_gpt_backup_detected
+          ? `<div class="sd-doc-alert danger"><strong>GPT Backup Header fantasma detectado no final do disco MBR:</strong> resíduo de instalação GPT anterior. Recomenda-se rodar <code>diskpart clean</code> antes de regravar um novo sistema.</div>`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("");
+
+      const partsHtml = parts.length
+        ? parts
+            .map((p) => {
+              const sevClass = `sev-${p.severity || "info"}`;
+              const metaBits = [
+                formatBytes(p.size || 0),
+                p.drive_letter ? `Unidade ${p.drive_letter}` : "Sem letra",
+                p.effective_label ? `Rótulo: ${p.effective_label}` : "",
+                p.mbr_type != null ? `MBR 0x${Number(p.mbr_type).toString(16).toUpperCase().padStart(2, "0")}` : "",
+                p.gpt_type ? `GPT ${p.gpt_type}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return `
+                <div class="sd-doc-part">
+                  <div style="min-width:0; flex:1;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <strong class="small">Partição ${p.number}</strong>
+                      <span class="sd-doc-badge ${sevClass}">${escapeHtml(p.badge || p.status)}</span>
+                    </div>
+                    <div class="small muted" style="margin-top:3px;">${escapeHtml(metaBits)}</div>
+                    <div class="small" style="margin-top:4px; color:var(--text-dim);">${escapeHtml(p.explanation || "")}</div>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-shrink:0;">
+                    ${
+                      p.can_unlock
+                        ? `<button class="btn btn-white btn-sm" data-sd-unlock-disk="${d.disk_number}" data-sd-unlock-part="${p.number}">Destravar no Windows</button>`
+                        : ""
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join("")
+        : `<div class="empty-inline">Disco sem partições (pronto para gravar imagem no Rufus ou Raspberry Pi Imager).</div>`;
+
+      return `
+        <div class="surface-card sd-doc-card stack-sm">
+          <div class="sd-doc-head">
+            <div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong>Disco ${d.disk_number} · ${escapeHtml(d.friendly_name || "Disco Externo")}</strong>
+                <span class="count-tag">${escapeHtml(d.bus_type)}</span>
+                <span class="count-tag">${escapeHtml(d.partition_style || "RAW")}</span>
+                ${d.deep_inspected ? `<span class="count-tag">Assinaturas Verificadas</span>` : ""}
+              </div>
+              <div class="small muted" style="margin-top:3px;">
+                Capacidade: ${formatBytes(d.size_bytes)} · Letras atuais: ${escapeHtml(letters)}
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-surface btn-sm" data-sd-inspect="${d.disk_number}">
+                ${d.deep_inspected ? "Reinspecionar (Somente Leitura)" : "Inspeção Profunda (UAC)"}
+              </button>
+              <button class="btn btn-ghost btn-sm sd-doc-danger-btn" data-sd-clean="${d.disk_number}">
+                Limpar Disco (diskpart clean)
+              </button>
+            </div>
+          </div>
+          ${alertsHtml}
+          <div class="stack-sm">${partsHtml}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  container.querySelectorAll("[data-sd-inspect]").forEach((btn) => {
+    btn.addEventListener("click", () => inspectSdDoctorDisk(Number(btn.dataset.sdInspect), btn));
+  });
+  container.querySelectorAll("[data-sd-unlock-disk]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      unlockSdDoctorPartition(Number(btn.dataset.sdUnlockDisk), Number(btn.dataset.sdUnlockPart), btn)
+    );
+  });
+  container.querySelectorAll("[data-sd-clean]").forEach((btn) => {
+    btn.addEventListener("click", () => cleanSdDoctorDisk(Number(btn.dataset.sdClean)));
+  });
+}
+
+async function inspectSdDoctorDisk(diskNumber, btn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Inspecionando...";
+  try {
+    const res = await api("/api/sd-doctor/inspect", {
+      method: "POST",
+      body: JSON.stringify({ disk_number: diskNumber }),
+    });
+    if (res.disk) {
+      _sdDoctorDisks = _sdDoctorDisks.map((d) => (d.disk_number === diskNumber ? res.disk : d));
+      renderSdDoctorUI();
+      showToast(`Inspeção profunda concluída no Disco ${diskNumber}.`);
+    }
+  } catch (err) {
+    showToast(`Inspeção cancelada/falhou: ${err.message}`);
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function unlockSdDoctorPartition(diskNumber, partNumber, btn) {
+  const ok = window.confirm(
+    `Destravar a Partição ${partNumber} do Disco ${diskNumber} no Windows?\n\n` +
+      `Esta operação corrige apenas o tipo/atributos da partição (MBR/GPT) e atribui uma letra de unidade — SEM formatar e SEM apagar dados.\n\n` +
+      `O Windows solicitará confirmação de Administrador (UAC).`
+  );
+  if (!ok) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Destravando...";
+  try {
+    const res = await api("/api/sd-doctor/unlock-partition", {
+      method: "POST",
+      body: JSON.stringify({ disk_number: diskNumber, partition_number: partNumber }),
+    });
+    if (res.disk) {
+      _sdDoctorDisks = _sdDoctorDisks.map((d) => (d.disk_number === diskNumber ? res.disk : d));
+      renderSdDoctorUI();
+    }
+    const letterTxt = res.drive_letter ? ` (${res.drive_letter})` : "";
+    showToast(`Partição ${partNumber} destravada com sucesso${letterTxt}!`);
+    await scanDrives();
+  } catch (err) {
+    showToast(`Erro ao destravar partição: ${err.message}`);
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function cleanSdDoctorDisk(diskNumber) {
+  const disk = _sdDoctorDisks.find((d) => d.disk_number === diskNumber);
+  if (!disk) return;
+  const letters = (disk.drive_letters || []).join(", ") || "nenhuma letra";
+  const largeWarn = disk.is_large_external_disk
+    ? "\n⚠️ ATENÇÃO EXTRA: ESTE DISCO TEM MAIS DE 256 GiB! Confirme que NÃO é um HD ou SSD externo USB com arquivos pessoais!\n"
+    : "";
+
+  const confirmed = window.confirm(
+    `CONFIRMAÇÃO DESTRUTIVA — LIMPAR DISCO (diskpart clean)\n\n` +
+      `• Disco físico: Disco ${disk.disk_number}\n` +
+      `• Modelo: ${disk.friendly_name}\n` +
+      `• Capacidade: ${formatBytes(disk.size_bytes)} (${disk.size_bytes} bytes)\n` +
+      `• Barramento: ${disk.bus_type}\n` +
+      `• Letras atuais: ${letters}\n` +
+      `${largeWarn}\n` +
+      `Isso apagará a tabela de partições (MBR + GPT primário e de backup) para preparar o cartão SD antes de gravar no Rufus ou Raspberry Pi Imager. Todos os dados deste disco serão perdidos!\n\n` +
+      `Deseja continuar?`
+  );
+  if (!confirmed) return;
+
+  if (disk.is_large_external_disk) {
+    const typed = window.prompt(
+      `Confirmação reforçada (> 256 GiB): digite LIMPAR ${disk.disk_number} para confirmar a limpeza do disco '${disk.friendly_name}':`
+    );
+    if ((typed || "").trim().toUpperCase() !== `LIMPAR ${disk.disk_number}`) {
+      showToast("Limpeza cancelada na confirmação reforçada.");
+      return;
+    }
+  }
+
+  try {
+    const res = await api("/api/sd-doctor/clean-disk", {
+      method: "POST",
+      body: JSON.stringify({
+        disk_number: disk.disk_number,
+        expected_model: disk.friendly_name || "",
+        expected_size_bytes: disk.size_bytes,
+      }),
+    });
+    showToast(res.message || `Disco ${diskNumber} limpo com sucesso!`);
+    await loadSdDoctorDisks();
+    await scanDrives();
+  } catch (err) {
+    showToast(`Limpeza cancelada/falhou: ${err.message}`);
+  }
+}
 
 async function loadRemovableDisks() {
   const sel = document.getElementById("os-flash-disk-select");
@@ -5015,6 +5241,11 @@ function wireEvents() {
   });
   document.getElementById("btn-os-refresh-disks").addEventListener("click", loadRemovableDisks);
   document.getElementById("btn-os-start-flash").addEventListener("click", startOsFlash);
+  const btnSdDocRefresh = document.getElementById("btn-sd-doctor-refresh");
+  if (btnSdDocRefresh) btnSdDocRefresh.addEventListener("click", loadSdDoctorDisks);
+  document.querySelectorAll("#os-tab-doctor-pane [data-open-url]").forEach((btn) => {
+    btn.addEventListener("click", () => openExternalUrl(btn.dataset.openUrl));
+  });
 
   // PortMaster (Explorar / Instalados + unified view/zoom/search engine)
   document.querySelectorAll("[data-pm-tab]").forEach((tab) => {

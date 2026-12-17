@@ -2327,3 +2327,50 @@ textarea.compact-input {
 @media (max-width: 1024px) {
   .device-stage, .pcsx-settings { grid-template-columns: 1fr; }
 }
+
+/* ==================== SD PARTITION DOCTOR ==================== */
+.sd-doc-card { gap: 10px; }
+.sd-doc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sd-doc-part {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.sd-doc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.sd-doc-badge.sev-ok { border-color: rgba(74, 222, 128, 0.35); color: #86efac; background: rgba(74, 222, 128, 0.1); }
+.sd-doc-badge.sev-warning { border-color: rgba(251, 191, 36, 0.4); color: #fde68a; background: rgba(251, 191, 36, 0.1); }
+.sd-doc-badge.sev-danger { border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; background: rgba(248, 113, 113, 0.12); }
+.sd-doc-badge.sev-info { border-color: rgba(147, 197, 253, 0.35); color: #bfdbfe; background: rgba(147, 197, 253, 0.08); }
+.sd-doc-alert {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+}
+.sd-doc-alert.warn { border-color: rgba(251, 191, 36, 0.38); background: rgba(251, 191, 36, 0.08); color: #fef3c7; }
+.sd-doc-alert.danger { border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.1); color: #fee2e2; }
+.sd-doc-danger-btn { color: #fca5a5; }
+.sd-doc-danger-btn:hover { color: #fecaca; border-color: rgba(248, 113, 113, 0.45); }

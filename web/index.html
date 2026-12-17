@@ -832,6 +832,7 @@
             <div class="pills-row">
               <button class="filter-pill active" data-os-tab="compatible">Compatíveis <span id="os-compat-count">0</span></button>
               <button class="filter-pill" data-os-tab="incompatible">Incompatíveis <span id="os-incompat-count">0</span></button>
+              <button class="filter-pill" data-os-tab="doctor">Partições SD</button>
               <button class="filter-pill" data-os-tab="flash">Gravar no SD</button>
               <button class="filter-pill" data-os-tab="github">+ Adicionar do GitHub</button>
             </div>
@@ -839,6 +840,28 @@
             <div id="os-tab-list-pane" class="stack-sm">
               <div id="os-list-container" class="clean-list">
                 <div class="empty-inline">Carregando catálogo de sistemas...</div>
+              </div>
+            </div>
+
+            <div id="os-tab-doctor-pane" class="hidden stack-md">
+              <div class="surface-card stack-sm">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <div>
+                    <strong style="font-size:14px;">Diagnóstico &amp; Destravador de Partições SD</strong>
+                    <div class="small muted" style="margin-top:2px;">
+                      Detecta partições EASYROMS/EEROMS bloqueadas no Windows (ex.: bug 0x11 Hidden FAT12 do dArkOS ou letra ausente), protege partições Linux ext4 (ArkOS/ROCKNIX/AmberELEC) e oferece limpeza pré-flash segura (<code>diskpart clean</code>).
+                    </div>
+                  </div>
+                  <button id="btn-sd-doctor-refresh" class="btn btn-surface btn-sm">Atualizar Discos</button>
+                </div>
+                <div class="small muted" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding-top:6px; border-top:1px solid var(--border);">
+                  <span>Teste real de capacidade/falsificação de cartão SD:</span>
+                  <button class="link-btn" data-open-url="https://www.grc.com/validrive.htm">ValiDrive (GRC) ↗</button>
+                  <button class="link-btn" data-open-url="https://h2testw.org/">H2testw ↗</button>
+                </div>
+              </div>
+              <div id="sd-doctor-disks-container" class="stack-md">
+                <div class="empty-inline">Carregando discos externos USB/SD...</div>
               </div>
             </div>
 

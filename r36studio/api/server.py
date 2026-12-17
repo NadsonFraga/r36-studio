@@ -30,6 +30,7 @@ from r36studio.services.portmaster import PortMasterService
 from r36studio.services.profile_manager import ProfileManager
 from r36studio.services.rom_library import RomLibraryService
 from r36studio.services.scraper import LibretroScraper
+from r36studio.services.sd_partition_doctor import SdPartitionDoctorService
 
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
@@ -125,6 +126,21 @@ class SystemSnapshotRequest(BaseModel):
     disk_number: int
     destination_dir: Optional[str] = None
     snapshot_name: str = ""
+
+
+class SdDoctorInspectRequest(BaseModel):
+    disk_number: int
+
+
+class SdDoctorUnlockRequest(BaseModel):
+    disk_number: int
+    partition_number: int
+
+
+class SdDoctorCleanRequest(BaseModel):
+    disk_number: int
+    expected_model: str
+    expected_size_bytes: int
 
 
 class CreateConsoleRequest(BaseModel):
@@ -267,6 +283,7 @@ def create_app() -> FastAPI:
     scraper = LibretroScraper(rom_library, portmaster_service=portmaster)
     os_manager = OsManagerService()
     os_flasher = OsFlasherService()
+    sd_doctor = SdPartitionDoctorService()
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -1062,6 +1079,44 @@ def create_app() -> FastAPI:
     def dismiss_os_job(job_id: str) -> dict[str, Any]:
         ok = os_flasher.dismiss_job(job_id)
         return {"dismissed": ok}
+
+    @app.get("/api/sd-doctor/disks")
+    def list_sd_doctor_disks() -> dict[str, Any]:
+        return {"disks": sd_doctor.list_disks()}
+
+    @app.post("/api/sd-doctor/inspect")
+    def inspect_sd_doctor_disk(req: SdDoctorInspectRequest) -> dict[str, Any]:
+        try:
+            return {"disk": sd_doctor.inspect_disk(disk_number=req.disk_number)}
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/sd-doctor/unlock-partition")
+    def unlock_sd_doctor_partition(req: SdDoctorUnlockRequest) -> dict[str, Any]:
+        try:
+            return sd_doctor.unlock_partition(
+                disk_number=req.disk_number,
+                partition_number=req.partition_number,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/sd-doctor/clean-disk")
+    def clean_sd_doctor_disk(req: SdDoctorCleanRequest) -> dict[str, Any]:
+        try:
+            return sd_doctor.clean_disk(
+                disk_number=req.disk_number,
+                expected_model=req.expected_model,
+                expected_size_bytes=req.expected_size_bytes,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     # Serve the embedded Web UI
     web_dir = get_web_dir()
