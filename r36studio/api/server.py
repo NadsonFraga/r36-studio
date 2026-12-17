@@ -1137,6 +1137,11 @@ def create_app() -> FastAPI:
     def list_os_jobs() -> dict[str, Any]:
         return {"jobs": os_flasher.list_jobs()}
 
+    @app.post("/api/os/jobs/{job_id}/cancel")
+    def cancel_os_job(job_id: str) -> dict[str, Any]:
+        ok = os_flasher.cancel_job(job_id)
+        return {"cancelled": ok}
+
     @app.delete("/api/os/jobs/{job_id}")
     def dismiss_os_job(job_id: str) -> dict[str, Any]:
         ok = os_flasher.dismiss_job(job_id)

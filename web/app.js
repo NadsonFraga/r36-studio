@@ -2063,15 +2063,18 @@ function renderOsJobsUI(jobs) {
             <div style="display:flex; align-items:center; gap:6px;">
               ${canUseInFlasher ? `<button class="btn btn-white btn-sm" data-use-os-img="${escapeHtml(j.output_path)}">Usar no Gravador</button>` : ""}
               ${j.status === "running"
-                ? `<span class="count-tag">${pct}%</span>`
+                ? `<span class="count-tag">${pct}%</span>${j.kind === "os_download" ? `<button class="btn btn-ghost btn-sm sd-doc-danger-btn" data-cancel-os-job="${escapeHtml(j.id)}">Cancelar</button>` : ""}`
                 : j.status === "completed"
                 ? `<span class="count-tag">✓ Concluído</span><button class="icon-btn" data-dismiss-os-job="${escapeHtml(j.id)}">×</button>`
+                : j.status === "cancelled"
+                ? `<span class="count-tag">Cancelado</span><button class="icon-btn" data-dismiss-os-job="${escapeHtml(j.id)}">×</button>`
                 : `<span class="count-tag" style="color:#ff9c96;">Erro</span><button class="icon-btn" data-dismiss-os-job="${escapeHtml(j.id)}">×</button>`}
             </div>
           </div>
           <div class="usage-bar"><div class="usage-bar-fill" style="width:${pct}%"></div></div>
           <div class="small muted">${escapeHtml(j.stage || "")}${detail ? ` · ${escapeHtml(detail)}` : ""}</div>
           ${j.output_path && j.status === "completed" ? `<div class="small muted"><code>${escapeHtml(j.output_path)}</code></div>` : ""}
+          ${j.warning ? `<div class="small" style="color:#fde68a;">${escapeHtml(j.warning)}</div>` : ""}
           ${j.error ? `<div class="small" style="color:#ff9c96;">${escapeHtml(j.error)}</div>` : ""}
         </div>`;
     })
@@ -2092,6 +2095,14 @@ function renderOsJobsUI(jobs) {
       state.osTab = "flash";
       document.querySelectorAll("[data-os-tab]").forEach((t) => t.classList.toggle("active", t.dataset.osTab === "flash"));
       renderOsTab();
+    });
+  });
+  wrap.querySelectorAll("[data-cancel-os-job]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "Cancelando...";
+      await api(`/api/os/jobs/${encodeURIComponent(btn.dataset.cancelOsJob)}/cancel`, { method: "POST" });
+      await pollOsJobs();
     });
   });
   wrap.querySelectorAll("[data-dismiss-os-job]").forEach((btn) => {

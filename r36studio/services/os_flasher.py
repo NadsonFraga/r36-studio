@@ -11,11 +11,14 @@ Raspberry Pi Imager) via `assisted_flasher.py` + `sd_partition_doctor.py`. This 
 from __future__ import annotations
 
 import argparse
+from collections import deque
+import concurrent.futures
 import ctypes
 import ctypes.wintypes
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +28,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -49,6 +52,173 @@ REMOVABLE_BUS_TYPES = {"USB", "SD", "MMC"}
 FORBIDDEN_BUS_TYPES = {"NVME", "SATA", "SAS", "RAID", "SCSI", "ATA", "FIBRE", "ISCSI"}
 EXTRACTION_MARGIN_BYTES = 1 * (1024 ** 3)  # Mandatory +1 GiB safety margin before 7z extraction
 EXTRACTED_IMAGE_EXTS = (".img.xz", ".img.gz", ".img", ".xz", ".gz", ".zip")
+PARALLEL_DOWNLOAD_WORKERS = 8
+PARALLEL_DOWNLOAD_MIN_BYTES = 8 * (1024 ** 2)  # Use 8-stream Range download for files >= 8 MiB
+CONTENT_RANGE_TOTAL_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
+
+
+class DownloadCancelledError(Exception):
+    """Raised internally when the user cancels an active OS download."""
+
+
+def split_byte_ranges(total_size: int, num_workers: int = PARALLEL_DOWNLOAD_WORKERS) -> list[tuple[int, int]]:
+    """Split [0, total_size - 1] into contiguous inclusive (start, end) ranges with no gaps or overlap."""
+    if total_size <= 0:
+        return []
+    workers = max(1, min(int(num_workers), total_size))
+    base = total_size // workers
+    rem = total_size % workers
+    ranges: list[tuple[int, int]] = []
+    pos = 0
+    for i in range(workers):
+        length = base + (1 if i < rem else 0)
+        ranges.append((pos, pos + length - 1))
+        pos += length
+    return ranges
+
+
+class MovingAverageSpeed:
+    """Thread-safe sliding-window transfer speed calculator (default 3s window)."""
+
+    def __init__(self, window_seconds: float = 3.0) -> None:
+        self.window_seconds = max(0.5, float(window_seconds))
+        self._samples: deque[tuple[float, int]] = deque()
+        self._lock = threading.Lock()
+
+    def record(self, total_bytes: int, now: Optional[float] = None) -> int:
+        ts = time.monotonic() if now is None else float(now)
+        with self._lock:
+            self._samples.append((ts, int(total_bytes)))
+            cutoff = ts - self.window_seconds
+            while len(self._samples) > 2 and self._samples[0][0] < cutoff:
+                self._samples.popleft()
+            if len(self._samples) < 2:
+                return 0
+            oldest_ts, oldest_bytes = self._samples[0]
+            dt = ts - oldest_ts
+            if dt <= 0.05:
+                return 0
+            delta = max(0, int(total_bytes) - oldest_bytes)
+            return int(delta / dt)
+
+
+def _probe_download_target(url: str) -> tuple[str, int, bool]:
+    """Resolve redirects once via Range: bytes=0-0 and return (final_url, total_size, supports_range)."""
+    headers = {"User-Agent": "R36Studio/0.3.0", "Range": "bytes=0-0"}
+    with httpx.Client(follow_redirects=True, timeout=25.0) as client:
+        with client.stream("GET", url, headers=headers) as resp:
+            resp.raise_for_status()
+            final_url = str(resp.url)
+            if resp.status_code == 206:
+                cr = resp.headers.get("content-range") or ""
+                m = CONTENT_RANGE_TOTAL_RE.search(cr)
+                if m:
+                    return final_url, int(m.group(1)), True
+            cl = int(resp.headers.get("content-length") or 0)
+            accept_ranges = (resp.headers.get("accept-ranges") or "").lower() == "bytes"
+            return final_url, cl, (accept_ranges and cl > 0)
+
+
+def _download_file_accelerated(
+    url: str,
+    tmp_path: Path,
+    expected_size: int,
+    cancel_event: threading.Event,
+    on_progress_delta: Callable[[int, int], None],
+    num_workers: int = PARALLEL_DOWNLOAD_WORKERS,
+) -> int:
+    """Download a URL into tmp_path using 8 parallel HTTP Range streams (with single-stream fallback).
+
+    Calls on_progress_delta(delta_bytes, known_file_total) incrementally as chunks arrive.
+    Raises DownloadCancelledError immediately if cancel_event is set.
+    """
+    if cancel_event.is_set():
+        raise DownloadCancelledError("Download cancelado pelo usuário.")
+
+    final_url, probed_total, supports_range = _probe_download_target(url)
+    file_total = probed_total or int(expected_size or 0)
+
+    if supports_range and file_total >= PARALLEL_DOWNLOAD_MIN_BYTES and num_workers > 1:
+        ranges = split_byte_ranges(file_total, num_workers)
+        # Pre-allocate target .part file so workers write to disjoint byte regions safely
+        with tmp_path.open("wb") as f:
+            f.truncate(file_total)
+
+        worker_error: list[BaseException] = []
+        err_lock = threading.Lock()
+
+        def _worker(start: int, end: int) -> None:
+            cursor = start
+            headers_base = {"User-Agent": "R36Studio/0.3.0"}
+            with tmp_path.open("r+b") as fh:
+                for attempt in range(4):
+                    if cancel_event.is_set():
+                        return
+                    with err_lock:
+                        if worker_error:
+                            return
+                    try:
+                        with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+                            hdrs = {**headers_base, "Range": f"bytes={cursor}-{end}"}
+                            with client.stream("GET", final_url, headers=hdrs) as resp:
+                                if resp.status_code != 206:
+                                    resp.raise_for_status()
+                                fh.seek(cursor)
+                                for chunk in resp.iter_bytes(chunk_size=128 * 1024):
+                                    if cancel_event.is_set():
+                                        return
+                                    if not chunk:
+                                        continue
+                                    remaining = (end - cursor) + 1
+                                    if remaining <= 0:
+                                        break
+                                    data = chunk[:remaining]
+                                    fh.write(data)
+                                    n = len(data)
+                                    cursor += n
+                                    on_progress_delta(n, file_total)
+                        if cursor > end:
+                            return
+                    except Exception as exc:
+                        if attempt >= 3 or cancel_event.is_set():
+                            with err_lock:
+                                worker_error.append(exc)
+                            return
+                        time.sleep(0.6 * (attempt + 1))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+            futs = [pool.submit(_worker, s, e) for s, e in ranges]
+            for fut in concurrent.futures.as_completed(futs):
+                fut.result()
+
+        if cancel_event.is_set():
+            raise DownloadCancelledError("Download cancelado pelo usuário.")
+        if worker_error:
+            raise worker_error[0]
+        actual_size = tmp_path.stat().st_size
+        if actual_size != file_total:
+            raise IOError(f"Download paralelo incompleto ({actual_size} B de {file_total} B).")
+        return actual_size
+
+    # Fallback: single-stream download
+    done = 0
+    with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+        with client.stream("GET", final_url, headers={"User-Agent": "R36Studio/0.3.0"}) as resp:
+            resp.raise_for_status()
+            stream_total = int(resp.headers.get("content-length") or file_total or 0)
+            with tmp_path.open("wb") as f:
+                for chunk in resp.iter_bytes(chunk_size=256 * 1024):
+                    if cancel_event.is_set():
+                        raise DownloadCancelledError("Download cancelado pelo usuário.")
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    n = len(chunk)
+                    done += n
+                    on_progress_delta(n, stream_total)
+    if file_total > 0 and done != file_total:
+        raise IOError(f"Download incompleto ({done} B de {file_total} B).")
+    return done
 
 
 def find_7zip_executable() -> Optional[Path]:
@@ -550,6 +720,7 @@ class OsFlasherService:
 
     def __init__(self) -> None:
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._cancel_events: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
 
     def _update_job(self, job_id: str, **updates: Any) -> None:
@@ -565,12 +736,24 @@ class OsFlasherService:
         jobs.sort(key=lambda x: x.get("created_at", 0), reverse=True)
         return jobs[:10]
 
+    def cancel_job(self, job_id: str) -> bool:
+        with self._lock:
+            j = self._jobs.get(job_id)
+            ev = self._cancel_events.get(job_id)
+            if not j or j.get("status") != "running" or ev is None:
+                return False
+            ev.set()
+            j["stage"] = "Cancelando download..."
+            j["updated_at"] = time.time()
+            return True
+
     def dismiss_job(self, job_id: str) -> bool:
         with self._lock:
             j = self._jobs.get(job_id)
             if not j or j.get("status") == "running":
                 return False
             del self._jobs[job_id]
+            self._cancel_events.pop(job_id, None)
             return True
 
     def start_download_image(self, url: str, filename: str = "") -> dict[str, Any]:
@@ -601,39 +784,49 @@ class OsFlasherService:
             "created_at": time.time(),
             "updated_at": time.time(),
         }
+        cancel_event = threading.Event()
         with self._lock:
             self._jobs[job_id] = job
+            self._cancel_events[job_id] = cancel_event
 
         def _worker() -> None:
-            t0 = time.time()
             tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
+            speed_meter = MovingAverageSpeed(window_seconds=3.0)
+            prog_lock = threading.Lock()
+            state_box = {"done": 0, "total": 0, "last_t": 0.0}
+
+            def _on_delta(n: int, known_total: int) -> None:
+                with prog_lock:
+                    state_box["done"] += n
+                    if known_total > 0:
+                        state_box["total"] = known_total
+                    done_now = state_box["done"]
+                    total_now = state_box["total"]
+                    now = time.monotonic()
+                    if (now - state_box["last_t"]) < 0.25:
+                        return
+                    state_box["last_t"] = now
+                spd = speed_meter.record(done_now, now)
+                pct = int((done_now / total_now) * 100) if total_now > 0 else 0
+                eta = int(max(total_now - done_now, 0) / spd) if (total_now > 0 and spd > 0) else None
+                self._update_job(
+                    job_id,
+                    stage=f"Baixando imagem ({PARALLEL_DOWNLOAD_WORKERS} conexões)...",
+                    percent=min(99, pct),
+                    bytes_done=done_now,
+                    total_bytes=total_now,
+                    speed_bps=spd,
+                    eta_seconds=eta,
+                )
+
             try:
-                with httpx.Client(follow_redirects=True, timeout=30.0) as client:
-                    with client.stream("GET", url, headers={"User-Agent": "R36Studio/0.3.0"}) as resp:
-                        resp.raise_for_status()
-                        total = int(resp.headers.get("content-length") or 0)
-                        done = 0
-                        last_t = 0.0
-                        with tmp_path.open("wb") as f:
-                            for chunk in resp.iter_bytes(chunk_size=256 * 1024):
-                                if not chunk:
-                                    continue
-                                f.write(chunk)
-                                done += len(chunk)
-                                now = time.time()
-                                if (now - last_t) >= 0.25:
-                                    last_t = now
-                                    spd = int(done / max(now - t0, 0.01))
-                                    pct = int((done / total) * 100) if total > 0 else 0
-                                    eta = int(max(total - done, 0) / spd) if (total > 0 and spd > 0) else None
-                                    self._update_job(
-                                        job_id,
-                                        percent=min(99, pct),
-                                        bytes_done=done,
-                                        total_bytes=total,
-                                        speed_bps=spd,
-                                        eta_seconds=eta,
-                                    )
+                _download_file_accelerated(
+                    url=url,
+                    tmp_path=tmp_path,
+                    expected_size=0,
+                    cancel_event=cancel_event,
+                    on_progress_delta=_on_delta,
+                )
                 os.replace(tmp_path, dest_path)
                 self._update_job(
                     job_id,
@@ -642,7 +835,21 @@ class OsFlasherService:
                     percent=100,
                     bytes_done=dest_path.stat().st_size,
                     total_bytes=dest_path.stat().st_size,
+                    speed_bps=0,
                     eta_seconds=0,
+                )
+            except DownloadCancelledError:
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                except OSError:
+                    pass
+                self._update_job(
+                    job_id,
+                    status="cancelled",
+                    stage="Download cancelado pelo usuário.",
+                    speed_bps=0,
+                    eta_seconds=None,
                 )
             except Exception as exc:
                 try:
@@ -702,89 +909,97 @@ class OsFlasherService:
             "created_at": time.time(),
             "updated_at": time.time(),
         }
+        cancel_event = threading.Event()
         with self._lock:
             self._jobs[job_id] = job
+            self._cancel_events[job_id] = cancel_event
 
         def _worker() -> None:
-            t0 = time.time()
             downloaded_paths: list[Path] = []
             completed_bytes_before_part = 0
             total_expected = est_total
             total_parts = len(clean_parts)
+            speed_meter = MovingAverageSpeed(window_seconds=3.0)
+            prog_lock = threading.Lock()
+            net_downloaded_box = {"bytes": 0, "last_t": 0.0}
 
             try:
-                with httpx.Client(follow_redirects=True, timeout=30.0) as client:
-                    for idx, part in enumerate(clean_parts, 1):
-                        dest_path = out_dir / part["filename"]
-                        exp_size = part["size_bytes"]
+                for idx, part in enumerate(clean_parts, 1):
+                    if cancel_event.is_set():
+                        raise DownloadCancelledError("Download cancelado pelo usuário.")
 
-                        # Reuse already-complete part file if exact size matches
-                        if dest_path.is_file() and exp_size > 0 and dest_path.stat().st_size == exp_size:
-                            downloaded_paths.append(dest_path)
-                            completed_bytes_before_part += exp_size
-                            pct = int((completed_bytes_before_part / max(total_expected, 1)) * 90) if total_expected else int((idx / total_parts) * 90)
-                            self._update_job(
-                                job_id,
-                                stage=f"Parte {idx}/{total_parts} já existente ({part['filename']})...",
-                                percent=min(90, pct),
-                                bytes_done=completed_bytes_before_part,
-                                total_bytes=total_expected,
-                            )
-                            continue
+                    dest_path = out_dir / part["filename"]
+                    exp_size = part["size_bytes"]
 
-                        # Guard #2: atomic download to <filename>.part then os.replace on completion
-                        tmp_path = out_dir / f"{part['filename']}.part"
+                    # Reuse already-complete part file if exact size matches
+                    if dest_path.is_file() and exp_size > 0 and dest_path.stat().st_size == exp_size:
+                        downloaded_paths.append(dest_path)
+                        completed_bytes_before_part += exp_size
+                        pct = int((completed_bytes_before_part / max(total_expected, 1)) * 90) if total_expected else int((idx / total_parts) * 90)
                         self._update_job(
                             job_id,
-                            stage=f"Baixando parte {idx}/{total_parts} ({part['filename']})...",
+                            stage=f"Parte {idx}/{total_parts} já existente ({part['filename']})...",
+                            percent=min(90, pct),
+                            bytes_done=completed_bytes_before_part,
+                            total_bytes=total_expected,
                         )
-                        try:
-                            with client.stream("GET", part["url"], headers={"User-Agent": "R36Studio/0.3.0"}) as resp:
-                                resp.raise_for_status()
-                                part_total = int(resp.headers.get("content-length") or exp_size or 0)
-                                if exp_size == 0 and part_total > 0:
-                                    total_expected += part_total
-                                part_done = 0
-                                last_t = 0.0
-                                with tmp_path.open("wb") as f:
-                                    for chunk in resp.iter_bytes(chunk_size=256 * 1024):
-                                        if not chunk:
-                                            continue
-                                        f.write(chunk)
-                                        part_done += len(chunk)
-                                        now = time.time()
-                                        if (now - last_t) >= 0.25:
-                                            last_t = now
-                                            overall_done = completed_bytes_before_part + part_done
-                                            spd = int(overall_done / max(now - t0, 0.01))
-                                            # Reserve 90..100% for optional extraction
-                                            cap = 90 if auto_extract else 99
-                                            pct = int((overall_done / total_expected) * cap) if total_expected > 0 else 0
-                                            eta = int(max(total_expected - overall_done, 0) / spd) if (total_expected > 0 and spd > 0) else None
-                                            self._update_job(
-                                                job_id,
-                                                stage=f"Baixando parte {idx}/{total_parts} ({part['filename']})...",
-                                                percent=min(cap, pct),
-                                                bytes_done=overall_done,
-                                                total_bytes=total_expected,
-                                                speed_bps=spd,
-                                                eta_seconds=eta,
-                                            )
-                            if part_total > 0 and tmp_path.stat().st_size != part_total:
-                                raise IOError(
-                                    f"Download incompleto na parte {idx}/{total_parts} "
-                                    f"({tmp_path.stat().st_size} B de {part_total} B)."
-                                )
-                            os.replace(tmp_path, dest_path)
-                            completed_bytes_before_part += dest_path.stat().st_size
-                            downloaded_paths.append(dest_path)
-                        except Exception:
-                            if tmp_path.exists():
-                                try:
-                                    tmp_path.unlink()
-                                except OSError:
-                                    pass
-                            raise
+                        continue
+
+                    # Guard #2: atomic download to <filename>.part (8 parallel streams) then os.replace
+                    tmp_path = out_dir / f"{part['filename']}.part"
+                    part_state = {"done": 0, "total_added": False}
+                    self._update_job(
+                        job_id,
+                        stage=f"Baixando parte {idx}/{total_parts} ({part['filename']} · {PARALLEL_DOWNLOAD_WORKERS}x)...",
+                    )
+
+                    def _on_part_delta(n: int, known_part_total: int) -> None:
+                        nonlocal total_expected
+                        with prog_lock:
+                            part_state["done"] += n
+                            net_downloaded_box["bytes"] += n
+                            if exp_size == 0 and known_part_total > 0 and not part_state["total_added"]:
+                                total_expected += known_part_total
+                                part_state["total_added"] = True
+                            overall_done = completed_bytes_before_part + part_state["done"]
+                            net_bytes = net_downloaded_box["bytes"]
+                            tot_exp = total_expected
+                            now = time.monotonic()
+                            if (now - net_downloaded_box["last_t"]) < 0.25:
+                                return
+                            net_downloaded_box["last_t"] = now
+                        spd = speed_meter.record(net_bytes, now)
+                        cap = 90 if auto_extract else 99
+                        pct = int((overall_done / tot_exp) * cap) if tot_exp > 0 else 0
+                        eta = int(max(tot_exp - overall_done, 0) / spd) if (tot_exp > 0 and spd > 0) else None
+                        self._update_job(
+                            job_id,
+                            stage=f"Baixando parte {idx}/{total_parts} ({part['filename']} · {PARALLEL_DOWNLOAD_WORKERS}x)...",
+                            percent=min(cap, pct),
+                            bytes_done=overall_done,
+                            total_bytes=tot_exp,
+                            speed_bps=spd,
+                            eta_seconds=eta,
+                        )
+
+                    try:
+                        _download_file_accelerated(
+                            url=part["url"],
+                            tmp_path=tmp_path,
+                            expected_size=exp_size,
+                            cancel_event=cancel_event,
+                            on_progress_delta=_on_part_delta,
+                        )
+                        os.replace(tmp_path, dest_path)
+                        completed_bytes_before_part += dest_path.stat().st_size
+                        downloaded_paths.append(dest_path)
+                    except Exception:
+                        if tmp_path.exists():
+                            try:
+                                tmp_path.unlink()
+                            except OSError:
+                                pass
+                        raise
 
                 first_part = downloaded_paths[0]
                 is_7z_archive = first_part.name.lower().endswith((".7z", ".7z.001"))
@@ -801,6 +1016,7 @@ class OsFlasherService:
                             total_bytes=completed_bytes_before_part,
                             output_path=str(first_part),
                             warning="7-Zip não encontrado no PC. Extraia a parte .001 manualmente para obter o .img/.img.xz.",
+                            speed_bps=0,
                             eta_seconds=0,
                         )
                         return
@@ -831,6 +1047,7 @@ class OsFlasherService:
                             total_bytes=completed_bytes_before_part,
                             output_path=str(first_part),
                             warning=ext_res["message"],
+                            speed_bps=0,
                             eta_seconds=0,
                         )
                         return
@@ -849,6 +1066,7 @@ class OsFlasherService:
                         bytes_done=final_out.stat().st_size,
                         total_bytes=final_out.stat().st_size,
                         output_path=str(final_out),
+                        speed_bps=0,
                         eta_seconds=0,
                     )
                     return
@@ -861,7 +1079,16 @@ class OsFlasherService:
                     bytes_done=completed_bytes_before_part,
                     total_bytes=completed_bytes_before_part,
                     output_path=str(first_part),
+                    speed_bps=0,
                     eta_seconds=0,
+                )
+            except DownloadCancelledError:
+                self._update_job(
+                    job_id,
+                    status="cancelled",
+                    stage="Download cancelado pelo usuário.",
+                    speed_bps=0,
+                    eta_seconds=None,
                 )
             except Exception as exc:
                 self._update_job(job_id, status="failed", stage="Falha no download/extração", error=str(exc))

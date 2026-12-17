@@ -153,3 +153,28 @@ def test_guard2_and_guard3_exact_output_and_strict_exit_code_zero(tmp_path: Path
     assert not part1.exists() and not part2.exists()
     # Unrelated pre-existing image remains untouched
     assert (out_dir / "ArkOS_K36_old.img.xz").is_file()
+
+
+def test_split_byte_ranges_moving_average_and_cancel_job() -> None:
+    ranges = fl.split_byte_ranges(100, 8)
+    assert len(ranges) == 8
+    assert ranges[0][0] == 0
+    assert ranges[-1][1] == 99
+    for idx in range(1, len(ranges)):
+        assert ranges[idx][0] == ranges[idx - 1][1] + 1
+    assert sum((e - s + 1) for s, e in ranges) == 100
+
+    meter = fl.MovingAverageSpeed(window_seconds=3.0)
+    assert meter.record(0, now=10.0) == 0
+    assert meter.record(10_000_000, now=12.0) == 5_000_000
+    # After window slides past 10.0, speed reflects recent interval only
+    assert meter.record(20_000_000, now=14.0) == 5_000_000
+
+    svc = fl.OsFlasherService()
+    import threading
+    ev = threading.Event()
+    svc._jobs["job_x"] = {"id": "job_x", "status": "running", "stage": "Baixando..."}
+    svc._cancel_events["job_x"] = ev
+    assert svc.cancel_job("job_x") is True
+    assert ev.is_set() is True
+    assert svc.cancel_job("missing_job") is False
