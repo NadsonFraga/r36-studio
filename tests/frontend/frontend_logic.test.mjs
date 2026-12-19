@@ -16,7 +16,15 @@ import {
   buildSystemSnapshotPayload,
   isValidCleanDiskConfirmation,
 } from "../../web/js/api.js";
-import { evaluateWatchTick } from "../../web/js/drive-watcher.js";
+import {
+  IGNORED_DRIVES_STORAGE_KEY,
+  classifyWelcomeDrives,
+  clearIgnoredDrives,
+  evaluateWatchTick,
+  getDriveIgnoreKey,
+  ignoreDrive,
+  loadIgnoredDriveKeys,
+} from "../../web/js/drive-watcher.js";
 import {
   computeJobOverallPercent,
   escapeHtml,
@@ -502,4 +510,94 @@ test("buildSpriteStyle computes exact CSS sprite sheet dimensions, timing and va
   assert.equal(fallback.width, "64px");
   assert.equal(fallback.height, "64px");
   assert.equal(fallback.frames, 1);
+});
+
+/* ==================== STAGE D1 WELCOME CLASSIFICATION & IGNORED DRIVES TESTS ==================== */
+
+test("getDriveIgnoreKey prioritizes media_token and falls back deterministically to mountpoint:total_bytes", () => {
+  assert.equal(
+    getDriveIgnoreKey({ media_token: "ABCD1234", mountpoint: "F:\\", total_bytes: 64000000000 }),
+    "ABCD1234"
+  );
+  assert.equal(
+    getDriveIgnoreKey({ media_token: "  tok-99  ", mountpoint: "F:\\", total_bytes: 100 }),
+    "tok-99"
+  );
+  assert.equal(
+    getDriveIgnoreKey({ media_token: "", mountpoint: "f:\\", total_bytes: 63864569856 }),
+    "F:\\:63864569856"
+  );
+  assert.equal(getDriveIgnoreKey({ mountpoint: "", total_bytes: 0 }), "");
+  assert.equal(getDriveIgnoreKey(null), "");
+});
+
+test("ignoreDrive, loadIgnoredDriveKeys and clearIgnoredDrives persist cleanly with mocked memory storage", () => {
+  const bag = new Map();
+  const mockStorage = {
+    getItem: (k) => (bag.has(k) ? bag.get(k) : null),
+    setItem: (k, v) => bag.set(k, v),
+  };
+
+  assert.equal(loadIgnoredDriveKeys(mockStorage).size, 0);
+
+  const d1 = { mountpoint: "F:\\", media_token: "USB-1111", total_bytes: 32000000000, role: "unknown" };
+  const d2 = { mountpoint: "G:\\", media_token: "", total_bytes: 16000000000, role: "unknown" };
+
+  ignoreDrive(d1, mockStorage);
+  ignoreDrive(d1, mockStorage); // duplicate should deduplicate
+  ignoreDrive(d2, mockStorage);
+
+  const loaded = loadIgnoredDriveKeys(mockStorage);
+  assert.equal(loaded.size, 2);
+  assert.equal(loaded.has("USB-1111"), true);
+  assert.equal(loaded.has("G:\\:16000000000"), true);
+  assert.ok(bag.has(IGNORED_DRIVES_STORAGE_KEY));
+
+  clearIgnoredDrives(mockStorage);
+  assert.equal(loadIgnoredDriveKeys(mockStorage).size, 0);
+});
+
+test("classifyWelcomeDrives handles r36s (combined/roms/boot-only), unknown_only, ignored and empty lists", () => {
+  // Empty list -> none
+  const empty = classifyWelcomeDrives([], new Set());
+  assert.equal(empty.kind, "none");
+  assert.equal(empty.bootDrive, null);
+  assert.equal(empty.romDrive, null);
+  assert.deepEqual(empty.unknownDrives, []);
+  assert.equal(empty.ignoredUnknownCount, 0);
+
+  // Combined R36S drive -> r36s
+  const combinedDrive = { mountpoint: "E:\\", role: "combined", media_token: "COMB01" };
+  const resCombined = classifyWelcomeDrives([combinedDrive], new Set());
+  assert.equal(resCombined.kind, "r36s");
+  assert.equal(resCombined.bootDrive, combinedDrive);
+  assert.equal(resCombined.romDrive, combinedDrive);
+
+  // ROMs-only drive -> r36s
+  const romsDrive = { mountpoint: "E:\\", role: "roms", media_token: "ROMS01" };
+  const resRoms = classifyWelcomeDrives([romsDrive], new Set());
+  assert.equal(resRoms.kind, "r36s");
+  assert.equal(resRoms.bootDrive, null);
+  assert.equal(resRoms.romDrive, romsDrive);
+
+  // Boot-only R36S drive (Scenario 2: Linux ext4 / hidden ROM partition) -> r36s
+  const bootOnly = { mountpoint: "D:\\", role: "boot", media_token: "BOOT01", notes: ["ext4 detected"] };
+  const resBoot = classifyWelcomeDrives([bootOnly], new Set());
+  assert.equal(resBoot.kind, "r36s");
+  assert.equal(resBoot.bootDrive, bootOnly);
+  assert.equal(resBoot.romDrive, null);
+
+  // Unknown removable drive (not ignored) -> unknown_only
+  const unknownDrive = { mountpoint: "F:\\", role: "unknown", media_token: "UNK-555", total_bytes: 63864569856 };
+  const resUnknown = classifyWelcomeDrives([unknownDrive], new Set());
+  assert.equal(resUnknown.kind, "unknown_only");
+  assert.equal(resUnknown.unknownDrives.length, 1);
+  assert.equal(resUnknown.unknownDrives[0], unknownDrive);
+  assert.equal(resUnknown.ignoredUnknownCount, 0);
+
+  // Unknown removable drive (ignored) -> none with ignoredUnknownCount = 1
+  const resIgnored = classifyWelcomeDrives([unknownDrive], new Set(["UNK-555"]));
+  assert.equal(resIgnored.kind, "none");
+  assert.equal(resIgnored.unknownDrives.length, 0);
+  assert.equal(resIgnored.ignoredUnknownCount, 1);
 });

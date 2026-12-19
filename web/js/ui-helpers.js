@@ -314,18 +314,25 @@ export function bindHorizontalResizer({ handleId, cssVar, storageKey, minW, maxW
 let _windowChromeWired = false;
 
 function updateMaximizeIcon(isMax) {
-  const icon = document.getElementById("win-max-ico");
-  const btn = document.getElementById("btn-win-max");
-  if (btn) {
-    btn.title = isMax ? "Restaurar" : "Maximizar";
-    btn.setAttribute("aria-label", isMax ? "Restaurar" : "Maximizar");
-  }
-  if (!icon) return;
-  if (isMax) {
-    icon.innerHTML =
-      '<path d="M3.5 3.5V2h6.5v6.5h-1.5"/><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.5"/>';
-  } else {
-    icon.innerHTML = '<rect x="2" y="2" width="8" height="8" rx="0.5"/>';
+  const pairs = [
+    ["btn-win-max", "win-max-ico"],
+    ["btn-welcome-win-max", "welcome-win-max-ico"],
+  ];
+  const label = isMax ? "Restaurar" : "Maximizar";
+  const svgMarkup = isMax
+    ? '<path d="M3.5 3.5V2h6.5v6.5h-1.5"/><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.5"/>'
+    : '<rect x="2" y="2" width="8" height="8" rx="0.5"/>';
+
+  for (const [btnId, iconId] of pairs) {
+    const btn = document.getElementById(btnId);
+    const icon = document.getElementById(iconId);
+    if (btn) {
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+    }
+    if (icon) {
+      icon.innerHTML = svgMarkup;
+    }
   }
 }
 
@@ -386,15 +393,22 @@ async function applyWindowChromeMode() {
   document.getElementById("btn-win-min")?.addEventListener("click", () => winMinimize());
   document.getElementById("btn-win-max")?.addEventListener("click", () => winToggleMaximize());
   document.getElementById("btn-win-close")?.addEventListener("click", () => winClose());
+  document.getElementById("btn-welcome-win-min")?.addEventListener("click", () => winMinimize());
+  document.getElementById("btn-welcome-win-max")?.addEventListener("click", () => winToggleMaximize());
+  document.getElementById("btn-welcome-win-close")?.addEventListener("click", () => winClose());
 
-  const menubar = document.querySelector(".menubar");
-  if (menubar) {
-    menubar.addEventListener("mousedown", (e) => {
+  const dragBars = [
+    document.querySelector(".menubar"),
+    document.getElementById("welcome-window-bar"),
+  ].filter(Boolean);
+
+  for (const bar of dragBars) {
+    bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || e.detail > 1) return;
       if (isInteractiveMenubarTarget(e.target)) return;
       winStartDrag();
     });
-    menubar.addEventListener("dblclick", (e) => {
+    bar.addEventListener("dblclick", (e) => {
       if (isInteractiveMenubarTarget(e.target)) return;
       winToggleMaximize();
     });

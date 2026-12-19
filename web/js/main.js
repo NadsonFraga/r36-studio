@@ -4,13 +4,17 @@ import { apiClient } from "./api.js";
 import {
   ejectSdCard,
   enterWorkspaceSmoothly,
+  getPrimaryUnknownDrive,
+  ignoreActiveUnknownDrive,
   registerDriveWatcherHooks,
+  restoreIgnoredUnknownDrives,
   runConnectionSequence,
   scanDrives,
   setWelcomeStep,
   startDriveWatcher,
   updateEjectButtonUI,
 } from "./drive-watcher.js";
+import { formatBytes } from "./format.js";
 import {
   pollBackupJobs,
   pollDownloadJobs,
@@ -222,19 +226,97 @@ function wireEvents() {
   document.getElementById("btn-welcome-pick-roms").addEventListener("click", async () => {
     const p = await pickFolder("Selecionar pasta de ROMs (EASYROMS / EE_ROMS)");
     if (p) {
-      setWelcomeStep("wstep-drive", "done", "Pasta manual");
-      setWelcomeStep("wstep-dtb", "done", "Opcional");
-      setWelcomeStep("wstep-library", "active", "Indexando...");
+      setWelcomeStep("wstep-drive", "done", "Pasta manual", true);
+      setWelcomeStep("wstep-dtb", "done", "Ignorada", true);
+      setWelcomeStep("wstep-library", "active", "Lendo biblioteca...", true);
       await selectRomRoot(p);
-      setWelcomeStep("wstep-library", "done", `${state.systemsData?.total_games?.toLocaleString("pt-BR") || 0} jogos`);
+      setWelcomeStep(
+        "wstep-library",
+        "done",
+        `${state.systemsData?.total_games?.toLocaleString("pt-BR") || 0} jogos`,
+        true
+      );
       enterWorkspaceSmoothly();
-      switchView("library-consoles");
+      switchView("dashboard");
     }
   });
   document.getElementById("btn-welcome-skip").addEventListener("click", () => {
     state.allowOfflineMode = true;
     renderHomeSummary();
     enterWorkspaceSmoothly();
+  });
+
+  // Welcome unknown removable drive actions & 2-Choice-Card modal
+  const welcomeCardOptModal = document.getElementById("welcome-card-options-modal");
+  let selectedWelcomeCardChoice = "install";
+
+  const setWelcomeCardChoice = (choice) => {
+    selectedWelcomeCardChoice = choice === "doctor" ? "doctor" : "install";
+    document.querySelectorAll("[data-welcome-card-choice]").forEach((btn) => {
+      const isSelected = btn.dataset.welcomeCardChoice === selectedWelcomeCardChoice;
+      btn.classList.toggle("selected", isSelected);
+      btn.setAttribute("aria-checked", isSelected ? "true" : "false");
+    });
+  };
+
+  const closeWelcomeCardOptionsModal = () => {
+    welcomeCardOptModal?.classList.add("hidden");
+  };
+
+  const openWelcomeCardOptionsModal = () => {
+    const drive = getPrimaryUnknownDrive();
+    const mountMatch = String(drive?.mountpoint || "").match(/^([A-Za-z]:)/);
+    const letter = mountMatch ? mountMatch[1].toUpperCase() : drive?.mountpoint || "removível";
+    const sizeText = drive?.total_bytes ? formatBytes(drive.total_bytes) : "capacidade desconhecida";
+
+    const titleEl = document.getElementById("welcome-card-opt-title");
+    const subEl = document.getElementById("welcome-card-opt-sub");
+    if (titleEl) titleEl.textContent = `Opções para a unidade ${letter}`;
+    if (subEl) {
+      subEl.textContent = `Esta unidade removível (${sizeText}) não possui sistema ou pastas de jogos do R36S visíveis no Windows. Escolha como deseja prosseguir:`;
+    }
+    setWelcomeCardChoice("install");
+    welcomeCardOptModal?.classList.remove("hidden");
+  };
+
+  const confirmWelcomeCardChoice = () => {
+    closeWelcomeCardOptionsModal();
+    state.allowOfflineMode = true;
+    renderHomeSummary();
+    enterWorkspaceSmoothly();
+    switchView("backup");
+    if (selectedWelcomeCardChoice === "doctor") {
+      setSystemSubtab("os");
+      state.osTab = "doctor";
+      document
+        .querySelectorAll("[data-os-tab]")
+        .forEach((t) => t.classList.toggle("active", t.dataset.osTab === "doctor"));
+      renderOsTab();
+    } else {
+      setSystemSubtab("wizard");
+    }
+  };
+
+  document.getElementById("btn-welcome-unknown-options")?.addEventListener("click", openWelcomeCardOptionsModal);
+  document.getElementById("btn-welcome-unknown-ignore")?.addEventListener("click", ignoreActiveUnknownDrive);
+  document.getElementById("btn-welcome-restore-ignored")?.addEventListener("click", restoreIgnoredUnknownDrives);
+  document.getElementById("btn-welcome-card-opt-cancel")?.addEventListener("click", closeWelcomeCardOptionsModal);
+  document.getElementById("btn-welcome-card-opt-continue")?.addEventListener("click", confirmWelcomeCardChoice);
+  welcomeCardOptModal?.addEventListener("click", (e) => {
+    if (e.target === welcomeCardOptModal) closeWelcomeCardOptionsModal();
+  });
+  document.querySelectorAll("[data-welcome-card-choice]").forEach((btn) => {
+    btn.addEventListener("click", () => setWelcomeCardChoice(btn.dataset.welcomeCardChoice));
+    btn.addEventListener("dblclick", () => {
+      setWelcomeCardChoice(btn.dataset.welcomeCardChoice);
+      confirmWelcomeCardChoice();
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && welcomeCardOptModal && !welcomeCardOptModal.classList.contains("hidden")) {
+      e.preventDefault();
+      closeWelcomeCardOptionsModal();
+    }
   });
 
   // Desktop menu bar (legacy — kept intact for M0 zero visual change)
