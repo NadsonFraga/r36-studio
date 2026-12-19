@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from r36studio.api.server import create_app
+from r36studio.config import DEFAULT_CONFIG
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = REPO_ROOT / "web"
@@ -253,6 +254,75 @@ def test_critical_phase1a_to_phase4_contract_fields_present() -> None:
     }.issubset(set(contract["restoreBackup"]["bodyFields"]))
     assert contract["cancelBackupJob"] == {"method": "POST", "path": "/api/backup/jobs/{job_id}/cancel"}
     assert contract["cancelOsJob"] == {"method": "POST", "path": "/api/os/jobs/{job_id}/cancel"}
+
+
+def test_modular_css_files_served_with_css_mime() -> None:
+    app = create_app()
+    client = TestClient(app)
+
+    for rel in ("css/tokens.css", "css/base.css", "css/components.css"):
+        assert (WEB_DIR / rel).is_file(), f"Missing modular CSS file: web/{rel}"
+        r = client.get(f"/{rel}")
+        assert r.status_code == 200, f"Failed to serve /{rel}"
+        ctype = (r.headers.get("content-type") or "").lower()
+        assert "text/css" in ctype, f"Invalid CSS MIME type for /{rel}: {ctype}"
+
+
+def test_pixel_loader_manifest_and_14_sprites_served() -> None:
+    app = create_app()
+    client = TestClient(app)
+
+    manifest_resp = client.get("/assets/loaders/pixel/manifest.json")
+    assert manifest_resp.status_code == 200
+    data = manifest_resp.json()
+    characters = data.get("characters", [])
+    assert len(characters) == 14, f"Expected 14 approved pixel characters, got {len(characters)}"
+
+    expected_ids = {
+        "mario-world",
+        "sonic-waiting",
+        "hollow-knight",
+        "kirby-parasol",
+        "pikachu-run",
+        "snorlax-sleep",
+        "sans-sleep",
+        "link-idle",
+        "mario-nes",
+        "kirby-dance",
+        "bowser-walk",
+        "clefairy-hop",
+        "crash-run",
+        "frisk-walk",
+    }
+    found_ids = {c.get("id") for c in characters}
+    assert found_ids == expected_ids
+
+    for char in characters:
+        sprite = char.get("sprite")
+        assert sprite and sprite.endswith(".png")
+        sprite_path = WEB_DIR / "assets" / "loaders" / "pixel" / sprite
+        assert sprite_path.is_file(), f"Missing pixel sprite file: {sprite_path}"
+        r = client.get(f"/assets/loaders/pixel/{sprite}")
+        assert r.status_code == 200, f"Failed to serve pixel sprite /{sprite}"
+        ctype = (r.headers.get("content-type") or "").lower()
+        assert "image/png" in ctype, f"Invalid PNG MIME type for {sprite}: {ctype}"
+
+
+def test_no_native_window_dialogs_in_frontend_js() -> None:
+    """Guardrail prohibiting window.confirm(), window.prompt() and window.alert() in web/js/."""
+    dialog_re = re.compile(r"\bwindow\.(confirm|prompt|alert)\s*\(")
+    for js_file in sorted(JS_DIR.rglob("*.js")):
+        src = _strip_js_comments(js_file.read_text(encoding="utf-8"))
+        hits = dialog_re.findall(src)
+        assert not hits, (
+            f"{js_file.relative_to(REPO_ROOT)} uses forbidden native browser dialog(s): {hits}"
+        )
+
+
+def test_design_system_config_defaults_present() -> None:
+    assert DEFAULT_CONFIG["ui_accent"] == "purple"
+    assert DEFAULT_CONFIG["loader_style"] == "pixel"
+    assert DEFAULT_CONFIG["abxy_colors"] == "accent"
 
 
 def test_frontend_js_unit_suite_via_node() -> None:

@@ -9,7 +9,9 @@ import {
 } from "../api.js";
 import { scanDrives } from "../drive-watcher.js";
 import { escapeHtml, formatBytes } from "../format.js";
-import { showToast } from "../ui-helpers.js";
+import { runBlockingOperation } from "../loaders.js";
+import { state } from "../state.js";
+import { askConfirm, showToast } from "../ui-helpers.js";
 
 let _sdDoctorDisks = [];
 
@@ -142,14 +144,22 @@ export async function inspectSdDoctorDisk(diskNumber, btn) {
   btn.disabled = true;
   btn.textContent = "Inspecionando...";
   try {
-    const res = await apiClient.inspectSdDoctorDisk(diskNumber);
-    if (res.disk) {
+    const res = await runBlockingOperation(
+      {
+        title: "Inspeção profunda do disco",
+        message: `Lendo assinaturas e geometria de partições do Disco ${diskNumber} em modo somente leitura.`,
+        hint: "Aguardando resposta do Windows (UAC). Não remova o cartão SD.",
+        abxyColors: state.config?.abxy_colors || "accent",
+      },
+      () => apiClient.inspectSdDoctorDisk(diskNumber)
+    );
+    if (res?.disk) {
       _sdDoctorDisks = _sdDoctorDisks.map((d) => (d.disk_number === diskNumber ? res.disk : d));
       renderSdDoctorUI();
-      showToast(`Inspeção profunda concluída no Disco ${diskNumber}.`);
+      showToast(`Inspeção profunda concluída no Disco ${diskNumber}.`, "ok");
     }
   } catch (err) {
-    showToast(`Inspeção cancelada/falhou: ${err.message}`);
+    showToast(`Inspeção cancelada ou falhou: ${err.message}`, "danger");
     btn.disabled = false;
     btn.textContent = old;
   }
@@ -158,33 +168,52 @@ export async function inspectSdDoctorDisk(diskNumber, btn) {
 export async function unlockSdDoctorPartition(diskNumber, partNumber, btn) {
   const disk = _sdDoctorDisks.find((d) => d.disk_number === diskNumber);
   const part = (disk?.partitions || []).find((p) => Number(p.number) === Number(partNumber));
-  const ok = window.confirm(
-    `Destravar a Partição ${partNumber} do Disco ${diskNumber} no Windows?\n\n` +
-      `Esta operação corrige apenas o tipo/atributos da partição (MBR/GPT) e atribui uma letra de unidade — SEM formatar e SEM apagar dados.\n\n` +
-      `O Windows solicitará confirmação de Administrador (UAC).`
-  );
+  const ok = await askConfirm({
+    title: `Destravar Partição ${partNumber} no Windows`,
+    message:
+      "Esta operação ajusta apenas o tipo e os atributos da partição (MBR/GPT) e atribui uma letra de unidade no Windows, sem formatar nem apagar dados.\n\nO Windows solicitará confirmação de Administrador (UAC).",
+    okLabel: "Destravar partição",
+    cancelLabel: "Cancelar",
+    variant: "warn",
+    details: [
+      { label: "Disco físico", value: `Disco ${diskNumber}` },
+      { label: "Modelo", value: disk?.friendly_name || "Disco externo" },
+      { label: "Partição", value: `Partição ${partNumber}` },
+      ...(part?.size ? [{ label: "Tamanho", value: formatBytes(part.size) }] : []),
+    ],
+  });
   if (!ok) return;
+
   const old = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Destravando...";
   try {
-    const res = await apiClient.unlockSdDoctorPartition(
-      buildSdDoctorUnlockPayload({
-        disk,
-        part,
-        diskNumber,
-        partitionNumber: partNumber,
-      })
+    const res = await runBlockingOperation(
+      {
+        title: "Destravando partição no Windows",
+        message: `Atualizando atributos da Partição ${partNumber} no Disco ${diskNumber} e solicitando montagem.`,
+        hint: "Aguardando resposta do Windows (UAC). Não remova o cartão SD.",
+        abxyColors: state.config?.abxy_colors || "accent",
+      },
+      () =>
+        apiClient.unlockSdDoctorPartition(
+          buildSdDoctorUnlockPayload({
+            disk,
+            part,
+            diskNumber,
+            partitionNumber: partNumber,
+          })
+        )
     );
-    if (res.disk) {
+    if (res?.disk) {
       _sdDoctorDisks = _sdDoctorDisks.map((d) => (d.disk_number === diskNumber ? res.disk : d));
       renderSdDoctorUI();
     }
-    const letterTxt = res.drive_letter ? ` (${res.drive_letter})` : "";
-    showToast(`Partição ${partNumber} destravada com sucesso${letterTxt}!`);
+    const letterTxt = res?.drive_letter ? ` (${res.drive_letter})` : "";
+    showToast(`Partição ${partNumber} destravada com sucesso${letterTxt}.`, "ok");
     await scanDrives();
   } catch (err) {
-    showToast(`Erro ao destravar partição: ${err.message}`);
+    showToast(`Erro ao destravar partição: ${err.message}`, "danger");
     btn.disabled = false;
     btn.textContent = old;
   }
@@ -196,48 +225,64 @@ export async function cleanSdDoctorDisk(diskNumber) {
   const letters = (disk.drive_letters || []).join(", ") || "nenhuma letra";
   const needsExtra = Boolean(disk.requires_extra_confirmation || disk.is_large_external_disk);
   const reasons = Array.isArray(disk.risk_reasons) ? disk.risk_reasons : [];
-  const riskWarn = needsExtra
-    ? `\n⚠️ ATENÇÃO EXTRA (ALTO RISCO):\n${reasons.length ? reasons.map((r) => `• ${r}`).join("\n") : "• Disco acima de 256 GiB ou possível HD/SSD/pendrive pessoal."}\n`
+  const expectedPhrase = needsExtra ? buildCleanDiskConfirmationPhrase(disk.disk_number) : "";
+
+  const riskLines = needsExtra
+    ? [
+        "",
+        "Atenção adicional (alto risco):",
+        ...(reasons.length
+          ? reasons.map((r) => `- ${r}`)
+          : ["- Disco acima de 256 GiB ou possível unidade externa pessoal."]),
+      ].join("\n")
     : "";
 
-  const confirmed = window.confirm(
-    `CONFIRMAÇÃO DESTRUTIVA — LIMPAR DISCO (diskpart clean)\n\n` +
-      `• Disco físico: Disco ${disk.disk_number}\n` +
-      `• Modelo: ${disk.friendly_name}\n` +
-      `• Capacidade: ${formatBytes(disk.size_bytes)} (${disk.size_bytes} bytes)\n` +
-      `• Barramento: ${disk.bus_type} (${disk.media_type || "Unspecified"})\n` +
-      `• Letras atuais: ${letters}\n` +
-      `${riskWarn}\n` +
-      `Isso apagará a tabela de partições (MBR + GPT primário e de backup) para preparar o cartão SD antes de gravar no Rufus ou Raspberry Pi Imager. Todos os dados deste disco serão perdidos!\n\n` +
-      `Deseja continuar?`
-  );
+  const confirmed = await askConfirm({
+    title: "Limpar disco físico (diskpart clean)",
+    message:
+      "Esta ação removerá a tabela de partições (MBR e GPT primário/backup) para preparar o cartão SD antes da gravação no Rufus ou Raspberry Pi Imager. Todos os dados armazenados neste disco serão apagados permanentemente." +
+      riskLines,
+    okLabel: "Limpar disco",
+    cancelLabel: "Cancelar",
+    variant: "danger",
+    requiredPhrase: expectedPhrase,
+    details: [
+      { label: "Disco físico", value: `Disco ${disk.disk_number}` },
+      { label: "Modelo", value: disk.friendly_name || "Disco externo" },
+      { label: "Capacidade", value: `${formatBytes(disk.size_bytes)} (${disk.size_bytes} bytes)` },
+      { label: "Barramento", value: `${disk.bus_type} (${disk.media_type || "Unspecified"})` },
+      { label: "Letras atuais", value: letters },
+    ],
+  });
   if (!confirmed) return;
 
-  let confirmPhrase = "";
-  if (needsExtra) {
-    const expectedPhrase = buildCleanDiskConfirmationPhrase(disk.disk_number);
-    const typed = window.prompt(
-      `Confirmação reforçada obrigatória: digite ${expectedPhrase} para confirmar a limpeza do disco '${disk.friendly_name}':`
-    );
-    confirmPhrase = (typed || "").trim();
-    if (!isValidCleanDiskConfirmation(disk.disk_number, confirmPhrase)) {
-      showToast("Limpeza cancelada na confirmação reforçada.");
-      return;
-    }
+  const confirmPhrase = needsExtra ? expectedPhrase : "";
+  if (needsExtra && !isValidCleanDiskConfirmation(disk.disk_number, confirmPhrase)) {
+    showToast("Limpeza cancelada na confirmação reforçada.", "warn");
+    return;
   }
 
   try {
-    const res = await apiClient.cleanSdDoctorDisk(
-      buildSdDoctorCleanPayload({
-        disk,
-        confirmRiskyDisk: needsExtra,
-        confirmationPhrase: confirmPhrase,
-      })
+    const res = await runBlockingOperation(
+      {
+        title: "Executando limpeza do disco",
+        message: `Removendo tabela de partições do Disco ${disk.disk_number} via diskpart clean.`,
+        hint: "Aguardando resposta do Windows (UAC). Não remova o cartão SD.",
+        abxyColors: state.config?.abxy_colors || "accent",
+      },
+      () =>
+        apiClient.cleanSdDoctorDisk(
+          buildSdDoctorCleanPayload({
+            disk,
+            confirmRiskyDisk: needsExtra,
+            confirmationPhrase: confirmPhrase,
+          })
+        )
     );
-    showToast(res.message || `Disco ${diskNumber} limpo com sucesso!`);
+    showToast(res?.message || `Disco ${diskNumber} limpo com sucesso.`, "ok");
     await loadSdDoctorDisks();
     await scanDrives();
   } catch (err) {
-    showToast(`Limpeza cancelada/falhou: ${err.message}`);
+    showToast(`Limpeza cancelada ou falhou: ${err.message}`, "danger");
   }
 }

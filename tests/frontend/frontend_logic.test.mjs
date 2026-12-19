@@ -26,6 +26,7 @@ import {
   formatSpeed,
   prettyRomTitle,
 } from "../../web/js/format.js";
+import { buildSpriteStyle, selectNextCharacterIndex } from "../../web/js/loaders.js";
 import {
   createInitialState,
   getActiveSdDriveLetter,
@@ -36,6 +37,7 @@ import {
   resolveOsVersion,
   saveWizardState,
 } from "../../web/js/state.js";
+import { ACCENT_PRESETS, resolveAccentPreset } from "../../web/js/theme.js";
 
 /* ==================== STATE TESTS ==================== */
 
@@ -437,4 +439,67 @@ test("buildMediaUrl and formatting helpers behave consistently", () => {
   assert.equal(computeJobOverallPercent({ status: "completed", percent: 10 }), 100);
   assert.equal(computeJobOverallPercent({ status: "running", stage: "download", percent: 50 }), 25);
   assert.ok(API_CONTRACT.cancelBackupJob.path === "/api/backup/jobs/{job_id}/cancel");
+});
+
+/* ==================== DESIGN SYSTEM v2.0 THEME & LOADERS TESTS ==================== */
+
+test("ACCENT_PRESETS exposes the 5 official presets and resolveAccentPreset falls back to purple", () => {
+  assert.deepEqual(Object.keys(ACCENT_PRESETS), ["purple", "blue", "emerald", "teal", "white"]);
+  assert.equal(Object.isFrozen(ACCENT_PRESETS), true);
+  assert.equal(ACCENT_PRESETS.purple.swatch, "#584B8D");
+  assert.equal(ACCENT_PRESETS.white.swatch, "#EAEAEA");
+
+  assert.equal(resolveAccentPreset("purple"), "purple");
+  assert.equal(resolveAccentPreset("blue"), "blue");
+  assert.equal(resolveAccentPreset("emerald"), "emerald");
+  assert.equal(resolveAccentPreset("teal"), "teal");
+  assert.equal(resolveAccentPreset("white"), "white");
+  assert.equal(resolveAccentPreset("  BLUE "), "blue");
+
+  assert.equal(resolveAccentPreset("neon-pink"), "purple");
+  assert.equal(resolveAccentPreset(""), "purple");
+  assert.equal(resolveAccentPreset(null), "purple");
+  assert.equal(resolveAccentPreset(undefined), "purple");
+});
+
+test("selectNextCharacterIndex cycles safely across sprite character counts", () => {
+  assert.equal(selectNextCharacterIndex(0, 14), 1);
+  assert.equal(selectNextCharacterIndex(12, 14), 13);
+  assert.equal(selectNextCharacterIndex(13, 14), 0);
+  assert.equal(selectNextCharacterIndex(-1, 14), 0);
+  assert.equal(selectNextCharacterIndex(0, 1), 0);
+  assert.equal(selectNextCharacterIndex(0, 0), -1);
+  assert.equal(selectNextCharacterIndex(0, -5), -1);
+});
+
+test("buildSpriteStyle computes exact CSS sprite sheet dimensions, timing and vars", () => {
+  const style = buildSpriteStyle({
+    id: "mario-world",
+    sprite: "mario-world.png",
+    frameWidth: 64,
+    frameHeight: 64,
+    frames: 12,
+    fps: 10,
+  });
+
+  assert.equal(style.backgroundImage, 'url("/assets/loaders/pixel/mario-world.png")');
+  assert.equal(style.backgroundSize, "768px 64px");
+  assert.equal(style.width, "64px");
+  assert.equal(style.height, "64px");
+  assert.equal(style.frames, 12);
+  assert.equal(style.fps, 10);
+  assert.equal(style.duration, "1.2s");
+  assert.deepEqual(style.cssVars, {
+    "--sprite-frame-w": "64px",
+    "--sprite-frame-h": "64px",
+    "--sprite-width": "768px",
+    "--sprite-frames": "12",
+    "--sprite-duration": "1.2s",
+  });
+
+  const fallback = buildSpriteStyle({});
+  assert.equal(fallback.backgroundImage, "none");
+  assert.equal(fallback.width, "64px");
+  assert.equal(fallback.height, "64px");
+  assert.equal(fallback.frames, 1);
 });

@@ -1,0 +1,160 @@
+{
+  "version": 4,
+  "cellSize": 64,
+  "characters": [
+    {
+      "id": "mario-world",
+      "name": "Super Mario World",
+      "sprite": "mario-world.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 12,
+      "fps": 10,
+      "kb": "2.7 KB",
+      "enabled": true
+    },
+    {
+      "id": "sonic-waiting",
+      "name": "Sonic Esperando",
+      "sprite": "sonic-waiting.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 8,
+      "fps": 6,
+      "kb": "6.7 KB",
+      "enabled": true
+    },
+    {
+      "id": "hollow-knight",
+      "name": "Hollow Knight",
+      "sprite": "hollow-knight.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 8,
+      "fps": 10,
+      "kb": "9.8 KB",
+      "enabled": true
+    },
+    {
+      "id": "kirby-parasol",
+      "name": "Kirby Guarda-Sol",
+      "sprite": "kirby-parasol.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 13,
+      "fps": 8,
+      "kb": "6.0 KB",
+      "enabled": true
+    },
+    {
+      "id": "pikachu-run",
+      "name": "Pikachu Correndo",
+      "sprite": "pikachu-run.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 4,
+      "fps": 12,
+      "kb": "2.9 KB",
+      "enabled": true
+    },
+    {
+      "id": "snorlax-sleep",
+      "name": "Snorlax Dormindo",
+      "sprite": "snorlax-sleep.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 12,
+      "fps": 4,
+      "kb": "2.4 KB",
+      "enabled": true
+    },
+    {
+      "id": "sans-sleep",
+      "name": "Sans Dormindo",
+      "sprite": "sans-sleep.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 2,
+      "fps": 2,
+      "kb": "0.7 KB",
+      "enabled": true
+    },
+    {
+      "id": "link-idle",
+      "name": "Link (Zelda)",
+      "sprite": "link-idle.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 6,
+      "fps": 8,
+      "kb": "19.2 KB",
+      "enabled": true
+    },
+    {
+      "id": "mario-nes",
+      "name": "Mario 8-bit",
+      "sprite": "mario-nes.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 12,
+      "fps": 12,
+      "kb": "1.5 KB",
+      "enabled": true
+    },
+    {
+      "id": "kirby-dance",
+      "name": "Kirby Andando",
+      "sprite": "kirby-dance.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 20,
+      "fps": 10,
+      "kb": "5.6 KB",
+      "enabled": true
+    },
+    {
+      "id": "bowser-walk",
+      "name": "Bowser Andando",
+      "sprite": "bowser-walk.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 16,
+      "fps": 12,
+      "kb": "54.7 KB",
+      "enabled": true
+    },
+    {
+      "id": "clefairy-hop",
+      "name": "Clefairy",
+      "sprite": "clefairy-hop.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 7,
+      "fps": 6,
+      "kb": "2.9 KB",
+      "enabled": true
+    },
+    {
+      "id": "crash-run",
+      "name": "Crash GBA",
+      "sprite": "crash-run.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 13,
+      "fps": 12,
+      "kb": "20.6 KB",
+      "enabled": true
+    },
+    {
+      "id": "frisk-walk",
+      "name": "Frisk (Undertale)",
+      "sprite": "frisk-walk.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frames": 2,
+      "fps": 4,
+      "kb": "0.7 KB",
+      "enabled": true
+    }
+  ]
+}

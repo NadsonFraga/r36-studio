@@ -154,13 +154,24 @@
 
     <div class="menubar-right">
       <button id="btn-top-eject" class="eject-trigger hidden" title="Ejetar cartão SD com segurança">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 15 12 6 19 15 5 15"/><line x1="5" y1="19" x2="19" y2="19"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon class="eject-tri" points="5 15 12 6 19 15 5 15"/><line x1="5" y1="19" x2="19" y2="19"/></svg>
         <span id="top-eject-label">Ejetar SD</span>
       </button>
       <button id="btn-top-pending" class="pending-trigger hidden">
         <span class="dot-subtle"></span>
         <span id="top-pending-text">0 pendentes · Revisar e Salvar</span>
       </button>
+      <div id="win-ctrls" class="win-ctrls hidden" aria-label="Controles da janela">
+        <button id="btn-win-min" class="win-ctrl-btn" title="Minimizar" aria-label="Minimizar">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="2" y1="6" x2="10" y2="6"/></svg>
+        </button>
+        <button id="btn-win-max" class="win-ctrl-btn" title="Maximizar" aria-label="Maximizar">
+          <svg id="win-max-ico" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="2" width="8" height="8" rx="0.5"/></svg>
+        </button>
+        <button id="btn-win-close" class="win-ctrl-btn win-ctrl-close" title="Fechar" aria-label="Fechar">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -1171,16 +1182,41 @@
     </div>
   </div>
 
-  <!-- CUSTOM FROSTED CONFIRMATION MODAL -->
-  <div id="confirm-modal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="width:min(420px, 100%);">
-      <div class="section-head" style="margin-bottom:8px;">
-        <h2 id="confirm-modal-title">Confirmar</h2>
+  <!-- UNIFIED DESKTOP CLEAN CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div id="confirm-modal-dialog" class="modal-dialog confirm-dialog" data-variant="default">
+      <div class="confirm-head">
+        <svg id="confirm-modal-icon" class="confirm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div class="grow">
+          <h2 id="confirm-modal-title">Confirmar</h2>
+        </div>
       </div>
-      <div id="confirm-modal-message" class="small muted" style="margin-bottom:18px;"></div>
-      <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <div id="confirm-modal-message" class="confirm-message"></div>
+      <div id="confirm-modal-details" class="confirm-details hidden"></div>
+      <div id="confirm-phrase-wrap" class="confirm-phrase-wrap hidden">
+        <label id="confirm-phrase-label" class="confirm-phrase-label" for="confirm-phrase-input"></label>
+        <input type="text" id="confirm-phrase-input" class="dt-input" autocomplete="off" spellcheck="false" />
+        <div id="confirm-phrase-hint" class="confirm-phrase-hint"></div>
+      </div>
+      <div class="confirm-actions">
         <button id="btn-confirm-cancel" class="btn btn-surface">Cancelar</button>
-        <button id="btn-confirm-ok" class="btn btn-danger">Confirmar</button>
+        <button id="btn-confirm-ok" class="btn btn-primary">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LEVEL 2 BLOCKING OPERATION MODAL (SOBER ABXY 52PX — NO PIXEL ART) -->
+  <div id="blocking-op-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="blocking-op-title">
+    <div class="modal-dialog blocking-op-dialog">
+      <div id="blocking-op-loader"></div>
+      <h2 id="blocking-op-title" class="blocking-op-title">Processando operação</h2>
+      <div id="blocking-op-message" class="blocking-op-message"></div>
+      <div class="blocking-op-bar" aria-hidden="true">
+        <div class="blocking-op-bar-fill"></div>
+      </div>
+      <div class="notice warn blocking-op-hint">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <span id="blocking-op-hint-text">Aguardando resposta do Windows (UAC). Não remova o cartão SD.</span>
       </div>
     </div>
   </div>

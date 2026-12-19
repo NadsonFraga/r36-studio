@@ -18,14 +18,19 @@ import {
   registerJobHooks,
   renderDownloadsUI,
 } from "./jobs.js";
+import { preloadPixelManifest } from "./loaders.js";
 import { navigateHistory, registerNavigationHooks, switchView } from "./navigation.js";
 import { loadWizardState, saveWizardState, state } from "./state.js";
+import { applyAccentPreset, initTheme } from "./theme.js";
 import {
   bindHorizontalResizer,
   bindSearchField,
   bindViewAndZoom,
   closeAllMenus,
   closeConfirmModal,
+  handleConfirmModalInput,
+  handleConfirmModalKeydown,
+  initIntegratedWindowChrome,
   openExternalUrl,
   pickFile,
   pickFolder,
@@ -313,12 +318,14 @@ function wireEvents() {
     closeConsoleContextMenu();
   });
 
-  // Custom frosted confirm modal
+  // Unified Desktop Clean confirm modal
   document.getElementById("btn-confirm-cancel").addEventListener("click", () => closeConfirmModal(false));
   document.getElementById("btn-confirm-ok").addEventListener("click", () => closeConfirmModal(true));
+  document.getElementById("confirm-phrase-input")?.addEventListener("input", handleConfirmModalInput);
   document.getElementById("confirm-modal").addEventListener("click", (e) => {
     if (e.target.id === "confirm-modal") closeConfirmModal(false);
   });
+  document.addEventListener("keydown", handleConfirmModalKeydown);
 
   // PortMaster context menu
   document.querySelectorAll("#pm-context-menu [data-pm-ctx]").forEach((btn) => {
@@ -795,10 +802,17 @@ function wireEvents() {
 }
 
 async function init() {
+  initTheme(null);
+  if (typeof window !== "undefined") {
+    window.applyAccentPreset = applyAccentPreset;
+  }
+  initIntegratedWindowChrome();
+  preloadPixelManifest();
   registerCrossModuleHooks();
   wireEvents();
   updateEjectButtonUI();
   await Promise.all([loadConfigAndProfiles(), loadBackupSummary()]);
+  initTheme(state.config);
   await runConnectionSequence(true);
   startDriveWatcher();
 }

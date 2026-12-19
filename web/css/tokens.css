@@ -1,0 +1,144 @@
+/* R36Studio — Design System v2.0 (Desktop Clean Spec) · Canonical Tokens */
+
+:root {
+  /* === 1. SUPERFÍCIES (Grafite Neutro — Zero Azulado) === */
+  --bg: #0c0c0d;
+  --surface-1: #131315;                /* Topbar, sidebar, cards internos, inputs */
+  --surface-2: #19191c;                /* Cards primários, modais, botões .btn-surface */
+  --surface-3: #232327;                /* Hover de controles, trilho de barras, chips neutros */
+  --surface-active: #2b2b30;           /* Estado ativo neutro */
+  --surface-subtle: rgba(255, 255, 255, 0.035);
+  --surface-hover: rgba(255, 255, 255, 0.055);
+
+  /* === 2. CAMADAS FLUTUANTES (Vidro Fosco Neutro) === */
+  --glass-bg: rgba(22, 22, 25, 0.92);
+  --glass-drawer-bg: rgba(19, 19, 21, 0.94);
+  --glass-backdrop: rgba(0, 0, 0, 0.66);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-blur: blur(20px) saturate(130%);
+
+  /* === 3. BORDAS NEUTRAS === */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --border-hover: rgba(255, 255, 255, 0.30);
+
+  /* === 4. TEXTO === */
+  --text-strong: #f5f5f7;
+  --text: #e4e4e7;
+  --text-dim: #b4b4bc;
+  --muted: #868690;
+  --muted-2: #5a5a63;
+
+  /* === 5. ACENTO PADRÃO OFICIAL: ROXO R36S (#584B8D) === */
+  --accent: #584b8d;                   /* Preenchimento primário (#FFF = 7.48:1 AAA) */
+  --accent-hover: #6859a5;             /* Hover primário (#FFF = 5.84:1 AA) */
+  --accent-fg: #ffffff;                /* Texto sobre --accent */
+  --accent-text: #aea1e6;              /* Texto/links de destaque sobre dark (7.70:1 AAA) */
+  --accent-ring: #8d7fd0;              /* Bordas selecionadas e :focus-visible (4.95:1 AA) */
+  --accent-glow: rgba(136, 120, 208, 0.14); /* Exclusivo para pattern herói */
+
+  /* === 6. PALETA SEMÂNTICA ÚNICA (1 Único Tom Sóbrio por Papel — Zero --info Azul) === */
+  --ok: #3db882;                       /* Verde único (7.14:1 sobre --surface-2 · AAA) */
+  --warn: #d49b42;                     /* Âmbar único (7.30:1 sobre --surface-2 · AAA) */
+  --danger: #d95358;                   /* Vermelho sóbrio único (4.54:1 sobre --surface-2 · AA) */
+  --danger-fill: #b83c42;              /* Preenchimento sólido em confirmação final (#FFF = 5.56:1 AA) */
+  --danger-fill-hover: #cc474e;
+
+  /* === 7. ESCALA FIXA DE ESPAÇAMENTO (Base 4/8px) === */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* === 8. RAIOS === */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* === 9. SOMBRAS NEUTRAS === */
+  --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.42);
+  --shadow-popup: 0 20px 54px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-modal: 0 26px 68px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-toast: 0 14px 36px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  /* === 10. GEOMETRIA & GRIDS DINÂMICOS === */
+  --topbar-h: 38px;
+  --toolbar-h: 48px;
+  --statusbar-h: 28px;
+  --sidebar-w: 224px;                  /* Redimensionável: 175px..340px (colapsa abaixo de 940px) */
+  --drawer-w: 348px;                   /* Redimensionável: 280px..min(560px, 85vw) */
+  --cover-w: 178px;
+  --console-w: 250px;
+  --console-ico: 78px;
+  --console-pad-top: 58px;
+  --pm-w: 265px;
+
+  /* === 11. MOTION === */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.38, 0.64, 1);
+  --ease-fast: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 135ms;
+  --dur-base: 200ms;
+  --dur-modal: 240ms;
+
+  /* === 12. ALIASES DE COMPATIBILIDADE LEGADA === */
+  --white: var(--text-strong);
+  --ok-text: var(--ok);
+  --warn-text: var(--warn);
+  --danger-text: var(--danger);
+  --info-text: var(--accent-text);
+}
+
+/* ==================== OS 5 PRESETS OFICIAIS DE ACENTO ==================== */
+
+:root[data-accent="purple"] {
+  --accent: #584b8d;
+  --accent-hover: #6859a5;
+  --accent-fg: #ffffff;
+  --accent-text: #aea1e6;
+  --accent-ring: #8d7fd0;
+  --accent-glow: rgba(136, 120, 208, 0.14);
+}
+
+:root[data-accent="blue"] {
+  --accent: #3b82f6;
+  --accent-hover: #5493f8;
+  --accent-fg: #ffffff;
+  --accent-text: #8ab8ff;
+  --accent-ring: #6da6ff;
+  --accent-glow: rgba(109, 166, 255, 0.14);
+}
+
+:root[data-accent="emerald"] {
+  --accent: #1e8e68;
+  --accent-hover: #27a379;
+  --accent-fg: #ffffff;
+  --accent-text: #4dc69c;
+  --accent-ring: #3db882;
+  --accent-glow: rgba(61, 184, 130, 0.13);
+}
+
+:root[data-accent="teal"] {
+  --accent: #0d9488;
+  --accent-hover: #14aba0;
+  --accent-fg: #ffffff;
+  --accent-text: #45d1c4;
+  --accent-ring: #2bbdb0;
+  --accent-glow: rgba(43, 189, 176, 0.13);
+}
+
+:root[data-accent="white"] {
+  --accent: #eaeaea;
+  --accent-hover: #ffffff;
+  --accent-fg: #0c0c0d;
+  --accent-text: #f2f2f2;
+  --accent-ring: #d4d4dc;
+  --accent-glow: rgba(255, 255, 255, 0.08);
+}
