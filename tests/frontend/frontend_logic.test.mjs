@@ -1,0 +1,440 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  API_CONTRACT,
+  api,
+  apiClient,
+  buildApplyChangesPayload,
+  buildBackupRestorePayload,
+  buildBackupStartPayload,
+  buildCleanDiskConfirmationPhrase,
+  buildInjectDtbPayload,
+  buildMediaUrl,
+  buildSdDoctorCleanPayload,
+  buildSdDoctorUnlockPayload,
+  buildSystemSnapshotPayload,
+  isValidCleanDiskConfirmation,
+} from "../../web/js/api.js";
+import { evaluateWatchTick } from "../../web/js/drive-watcher.js";
+import {
+  computeJobOverallPercent,
+  escapeHtml,
+  foldSearchText,
+  formatBytes,
+  formatEta,
+  formatSpeed,
+  prettyRomTitle,
+} from "../../web/js/format.js";
+import {
+  createInitialState,
+  getActiveSdDriveLetter,
+  loadWizardState,
+  resetStateForDisconnect,
+  resolveHardwareFamily,
+  resolveOsFamily,
+  resolveOsVersion,
+  saveWizardState,
+} from "../../web/js/state.js";
+
+/* ==================== STATE TESTS ==================== */
+
+test("createInitialState & resetStateForDisconnect clear media tokens and pending changes", () => {
+  const s = createInitialState();
+  s.bootRoot = "D:\\";
+  s.bootMediaToken = "EC37348F";
+  s.romRoot = "E:\\";
+  s.romMediaToken = "FBB34262";
+  s.diagnostic = { hardware_family: "clone_k36" };
+  s.linuxReport = { os_version: "dArkOS4Clone" };
+  s.games = [{ id: "1" }];
+  s.pendingChanges = [{ id: "chg1" }, { id: "chg2" }];
+  s.allowOfflineMode = true;
+
+  const { hadPending } = resetStateForDisconnect(s);
+
+  assert.equal(hadPending, 2);
+  assert.equal(s.bootRoot, "");
+  assert.equal(s.bootMediaToken, "");
+  assert.equal(s.romRoot, "");
+  assert.equal(s.romMediaToken, "");
+  assert.equal(s.diagnostic, null);
+  assert.equal(s.linuxReport, null);
+  assert.deepEqual(s.games, []);
+  assert.deepEqual(s.pendingChanges, []);
+  assert.equal(s.allowOfflineMode, false);
+});
+
+test("getActiveSdDriveLetter prioritizes romRoot over bootRoot", () => {
+  const s = createInitialState();
+  assert.equal(getActiveSdDriveLetter(s), "");
+  s.bootRoot = "d:\\";
+  assert.equal(getActiveSdDriveLetter(s), "D:");
+  s.romRoot = "e:\\roms";
+  assert.equal(getActiveSdDriveLetter(s), "E:");
+});
+
+test("resolveHardwareFamily / resolveOsFamily / resolveOsVersion handle diagnostic and linuxReport", () => {
+  assert.equal(resolveHardwareFamily(null), "unknown");
+  assert.equal(resolveHardwareFamily({ hardware_family: "soysauce_y3506" }), "soysauce_y3506");
+
+  assert.equal(
+    resolveOsFamily({ detected_os_family: "darkos4clone" }, { os_family: "arkos" }),
+    "darkos4clone"
+  );
+  assert.equal(resolveOsFamily({}, { os_family: "rocknix" }), "rocknix");
+  assert.equal(resolveOsFamily(null, null), "");
+
+  assert.equal(
+    resolveOsVersion({ installed_os: "ArkOS" }, { os_version: "dArkOS4Clone 2026" }),
+    "dArkOS4Clone 2026"
+  );
+  assert.equal(resolveOsVersion({ installed_os: "ArkOS" }, null), "ArkOS");
+});
+
+test("loadWizardState & saveWizardState persist through storage", () => {
+  const bag = new Map();
+  const mockStorage = {
+    getItem: (k) => (bag.has(k) ? bag.get(k) : null),
+    setItem: (k, v) => bag.set(k, v),
+  };
+
+  const def = loadWizardState(mockStorage);
+  assert.deepEqual(def, { step: 1, done: {}, backupPath: "", imagePath: "" });
+
+  saveWizardState({ step: 3, done: { 1: true, 2: true }, backupPath: "C:\\bkp", imagePath: "C:\\img.xz" }, mockStorage);
+  const loaded = loadWizardState(mockStorage);
+  assert.equal(loaded.step, 3);
+  assert.equal(loaded.done[2], true);
+  assert.equal(loaded.backupPath, "C:\\bkp");
+});
+
+/* ==================== DRIVE WATCHER & MEDIA_TOKEN TESTS ==================== */
+
+test("evaluateWatchTick skips polling while connecting or flashing", () => {
+  const s = createInitialState();
+  s.connecting = true;
+  assert.equal(evaluateWatchTick(s, { signature: "abc", mounts: [] }).action, "skip");
+
+  s.connecting = false;
+  s.osFlashActive = true;
+  assert.equal(evaluateWatchTick(s, { signature: "abc", mounts: [] }).action, "skip");
+});
+
+test("evaluateWatchTick detects silent ROM media_token swap on same drive letter", () => {
+  const s = createInitialState();
+  s.bootRoot = "D:\\";
+  s.bootMediaToken = "EC37348F";
+  s.romRoot = "E:\\";
+  s.romMediaToken = "FBB34262";
+  s.lastDriveSignature = "D:|E:";
+
+  const decision = evaluateWatchTick(s, {
+    boot_alive: true,
+    rom_alive: true,
+    boot_media_token: "EC37348F",
+    rom_media_token: "DEAD9999",
+    signature: "D:|E:",
+    mounts: ["D:\\", "E:\\"],
+  });
+
+  assert.equal(decision.action, "media_swapped");
+  assert.equal(decision.swapDetected, true);
+  assert.equal(decision.romTokenSwapped, true);
+  assert.equal(decision.bootTokenSwapped, false);
+});
+
+test("evaluateWatchTick detects silent BOOT media_token swap on same drive letter", () => {
+  const s = createInitialState();
+  s.bootRoot = "D:\\";
+  s.bootMediaToken = "EC37348F";
+  s.lastDriveSignature = "D:";
+
+  const decision = evaluateWatchTick(s, {
+    boot_alive: true,
+    rom_alive: false,
+    boot_media_token: "AAAA1111",
+    rom_media_token: "",
+    signature: "D:",
+    mounts: ["D:\\"],
+  });
+
+  assert.equal(decision.action, "media_swapped");
+  assert.equal(decision.swapDetected, true);
+  assert.equal(decision.bootTokenSwapped, true);
+});
+
+test("evaluateWatchTick detects physical disconnect when active drive disappears", () => {
+  const s = createInitialState();
+  s.romRoot = "E:\\";
+  s.romMediaToken = "FBB34262";
+  s.lastDriveSignature = "E:";
+
+  const decision = evaluateWatchTick(s, {
+    boot_alive: false,
+    rom_alive: false,
+    boot_media_token: "",
+    rom_media_token: "",
+    signature: "",
+    mounts: [],
+  });
+
+  assert.equal(decision.action, "disconnected");
+  assert.equal(decision.swapDetected, false);
+});
+
+test("evaluateWatchTick adopts missing tokens and triggers connect_new_drive on hot-plug", () => {
+  const s = createInitialState();
+  s.lastDriveSignature = "";
+
+  const plugged = evaluateWatchTick(s, {
+    boot_alive: false,
+    rom_alive: false,
+    signature: "D:|E:",
+    mounts: ["D:\\", "E:\\"],
+  });
+  assert.equal(plugged.action, "connect_new_drive");
+  assert.equal(plugged.nextSignature, "D:|E:");
+
+  const s2 = createInitialState();
+  s2.bootRoot = "D:\\";
+  s2.romRoot = "E:\\";
+  s2.lastDriveSignature = "D:|E:";
+  const adopted = evaluateWatchTick(s2, {
+    boot_alive: true,
+    rom_alive: true,
+    boot_media_token: "BOOT1234",
+    rom_media_token: "ROMS5678",
+    signature: "D:|E:",
+    mounts: ["D:\\", "E:\\"],
+  });
+  assert.equal(adopted.action, "noop");
+  assert.equal(adopted.adoptedTokens.bootMediaToken, "BOOT1234");
+  assert.equal(adopted.adoptedTokens.romMediaToken, "ROMS5678");
+});
+
+/* ==================== PHASE 1A-4 CRITICAL PAYLOAD TESTS ==================== */
+
+test("buildSdDoctorUnlockPayload includes disk_fingerprint and partition geometry guards", () => {
+  const payload = buildSdDoctorUnlockPayload({
+    disk: {
+      disk_number: 2,
+      friendly_name: "Generic USB SD Reader",
+      size_bytes: 63864569856,
+      disk_fingerprint: "sha256:disk-fp-001",
+    },
+    part: {
+      number: 3,
+      offset: 5368709120,
+      size: 58495860736,
+    },
+  });
+
+  assert.deepEqual(payload, {
+    disk_number: 2,
+    partition_number: 3,
+    expected_model: "Generic USB SD Reader",
+    expected_size_bytes: 63864569856,
+    expected_disk_fingerprint: "sha256:disk-fp-001",
+    expected_part_offset: 5368709120,
+    expected_part_size: 58495860736,
+  });
+
+  const fallback = buildSdDoctorUnlockPayload({ disk: null, part: null, diskNumber: 1, partitionNumber: 2 });
+  assert.equal(fallback.expected_part_offset, -1);
+  assert.equal(fallback.expected_part_size, -1);
+  assert.equal(fallback.expected_disk_fingerprint, "");
+});
+
+test("buildSdDoctorCleanPayload & LIMPAR <N> phrase validation enforce Phase 1A safety", () => {
+  assert.equal(buildCleanDiskConfirmationPhrase(2), "LIMPAR 2");
+  assert.equal(isValidCleanDiskConfirmation(2, "LIMPAR 2"), true);
+  assert.equal(isValidCleanDiskConfirmation(2, "  limpar 2  "), true);
+  assert.equal(isValidCleanDiskConfirmation(2, "LIMPAR 1"), false);
+  assert.equal(isValidCleanDiskConfirmation(2, "LIMPAR"), false);
+  assert.equal(isValidCleanDiskConfirmation(2, ""), false);
+
+  const riskyDisk = {
+    disk_number: 3,
+    friendly_name: "SanDisk Extreme 512GB",
+    size_bytes: 512110190592,
+    disk_fingerprint: "fp-512gb-xyz",
+    is_large_external_disk: true,
+    requires_extra_confirmation: true,
+  };
+
+  const payload = buildSdDoctorCleanPayload({
+    disk: riskyDisk,
+    confirmRiskyDisk: true,
+    confirmationPhrase: " LIMPAR 3 ",
+  });
+
+  assert.deepEqual(payload, {
+    disk_number: 3,
+    expected_model: "SanDisk Extreme 512GB",
+    expected_size_bytes: 512110190592,
+    expected_disk_fingerprint: "fp-512gb-xyz",
+    confirm_risky_disk: true,
+    confirmation_phrase: "LIMPAR 3",
+  });
+});
+
+test("buildSystemSnapshotPayload propagates expected_disk_fingerprint", () => {
+  const payload = buildSystemSnapshotPayload({
+    disk: {
+      disk_number: 1,
+      friendly_name: "USB SD Card",
+      size_bytes: 64000000000,
+      disk_fingerprint: "fp-snap-1",
+    },
+    destinationDir: "C:\\Backups",
+    snapshotName: "snap_k36",
+  });
+
+  assert.equal(payload.disk_number, 1);
+  assert.equal(payload.expected_disk_fingerprint, "fp-snap-1");
+  assert.equal(payload.destination_dir, "C:\\Backups");
+  assert.equal(payload.snapshot_name, "snap_k36");
+});
+
+test("buildBackupStartPayload & buildBackupRestorePayload propagate hardware_family, target_os_family, media tokens and resume", () => {
+  const diag = {
+    hardware_family: "clone_k36",
+    detected_os_family: "darkos4clone",
+    installed_os: "dArkOS4Clone",
+  };
+  const linux = { os_version: "dArkOS4Clone 2026-12" };
+
+  const startPayload = buildBackupStartPayload({
+    destinationDir: "C:\\Backups",
+    backupName: "R36S_Test",
+    bootRoot: "D:\\",
+    romRoot: "E:\\",
+    profileId: "arkos",
+    modules: ["dtb", "saves", "bios"],
+    consoleIds: ["snes", "gba"],
+    includeImages: true,
+    includeVideos: false,
+    diagnostic: diag,
+    linuxReport: linux,
+  });
+
+  assert.equal(startPayload.hardware_family, "clone_k36");
+  assert.equal(startPayload.hardware_class, "clone_k36");
+  assert.equal(startPayload.os_version, "dArkOS4Clone 2026-12");
+
+  const restorePayload = buildBackupRestorePayload({
+    sourcePath: "C:\\Backups\\R36S_Test",
+    bootRoot: "D:\\",
+    romRoot: "E:\\",
+    profileId: "arkos",
+    modules: ["saves", "bios"],
+    consoleIds: ["snes"],
+    diagnostic: diag,
+    linuxReport: linux,
+    allowHardwareMismatch: false,
+    expectedRomMediaToken: "FBB34262",
+    expectedBootMediaToken: "EC37348F",
+    resume: true,
+  });
+
+  assert.equal(restorePayload.target_hardware_family, "clone_k36");
+  assert.equal(restorePayload.target_hardware_class, "clone_k36");
+  assert.equal(restorePayload.target_os_family, "darkos4clone");
+  assert.equal(restorePayload.target_os_version, "dArkOS4Clone 2026-12");
+  assert.equal(restorePayload.expected_rom_media_token, "FBB34262");
+  assert.equal(restorePayload.expected_boot_media_token, "EC37348F");
+  assert.equal(restorePayload.resume, true);
+
+  const noResumePayload = buildBackupRestorePayload({
+    sourcePath: "C:\\Backups\\R36S_Test",
+    resume: false,
+  });
+  assert.equal(noResumePayload.resume, false);
+});
+
+test("buildInjectDtbPayload & buildApplyChangesPayload propagate media tokens", () => {
+  const dtbPayload = buildInjectDtbPayload({
+    dtbBackupDir: "C:\\Backups\\dtb",
+    bootRoot: "D:\\",
+    allowMismatch: false,
+    expectedBootMediaToken: "EC37348F",
+  });
+  assert.equal(dtbPayload.expected_boot_media_token, "EC37348F");
+  assert.equal(dtbPayload.allow_mismatch, false);
+
+  const applyPayload = buildApplyChangesPayload({
+    romRoot: "E:\\",
+    profileId: "arkos",
+    expectedRomMediaToken: "FBB34262",
+    changes: [{ id: "1", action: "delete_rom", system_id: "gba", filename: "test.gba" }],
+  });
+  assert.equal(applyPayload.expected_rom_media_token, "FBB34262");
+  assert.equal(applyPayload.changes.length, 1);
+  assert.equal(applyPayload.changes[0].source_url, null);
+});
+
+test("cancelBackupJob, cancelOsJob & HTTP 409 error handling via mocked fetch", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async (url, opts) => {
+      calls.push({ url, opts });
+      if (url.includes("409-test")) {
+        return {
+          ok: false,
+          status: 409,
+          statusText: "Conflict",
+          json: async () => ({ detail: "Mídia SD trocada durante operação" }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ cancelled: true }),
+      };
+    };
+
+    const resBkp = await apiClient.cancelBackupJob("bkp/123");
+    assert.deepEqual(resBkp, { cancelled: true });
+    assert.equal(calls[0].url, "/api/backup/jobs/bkp%2F123/cancel");
+    assert.equal(calls[0].opts.method, "POST");
+
+    const resOs = await apiClient.cancelOsJob("os-job-7");
+    assert.deepEqual(resOs, { cancelled: true });
+    assert.equal(calls[1].url, "/api/os/jobs/os-job-7/cancel");
+    assert.equal(calls[1].opts.method, "POST");
+
+    await assert.rejects(
+      () => api("/api/409-test", { method: "POST", body: JSON.stringify({ ok: 1 }) }),
+      (err) => {
+        assert.equal(err.status, 409);
+        assert.match(err.message, /Mídia SD trocada/);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("buildMediaUrl and formatting helpers behave consistently", () => {
+  const url = buildMediaUrl({ romRoot: "E:\\", relPath: "snes/images/mario.png", profileId: "arkos", cacheBust: 99 });
+  assert.match(url, /^\/api\/media\?/);
+  assert.match(url, /rom_root=E%3A%5C/);
+  assert.match(url, /v=99/);
+
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(1024), "1.0 KB");
+  assert.equal(formatEta(45), "~45s");
+  assert.equal(formatEta(125), "~2m 5s");
+  assert.equal(formatSpeed(512), "");
+  assert.equal(formatSpeed(2048), "2.0 KB/s");
+  assert.equal(escapeHtml('<script>"a&b"</script>'), "&lt;script&gt;&quot;a&amp;b&quot;&lt;/script&gt;");
+  assert.equal(foldSearchText("São Paulo · Ação"), "sao paulo · acao");
+  assert.equal(prettyRomTitle("001_Super_Mario_World (USA) [!].sfc"), "Super Mario World");
+  assert.equal(computeJobOverallPercent({ status: "completed", percent: 10 }), 100);
+  assert.equal(computeJobOverallPercent({ status: "running", stage: "download", percent: 50 }), 25);
+  assert.ok(API_CONTRACT.cancelBackupJob.path === "/api/backup/jobs/{job_id}/cancel");
+});
