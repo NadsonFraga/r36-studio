@@ -2,7 +2,7 @@
 
 import { apiClient } from "./api.js";
 import { formatBytes } from "./format.js";
-import { getActiveSdDriveLetter, resetStateForDisconnect, state } from "./state.js";
+import { getActiveSdDriveLetter, hasActiveTransfers, resetStateForDisconnect, state } from "./state.js";
 import { askConfirm, showToast } from "./ui-helpers.js";
 
 export const IGNORED_DRIVES_STORAGE_KEY = "r36studio_ignored_drives_v1";
@@ -18,6 +18,7 @@ const STEP_SLOT_MAP = {
 
 const _watcherHooks = {
   renderHomeSummary: null,
+  updateTopbarSdPillUI: null,
   selectBootRoot: null,
   selectRomRoot: null,
   loadCachedLinuxReport: null,
@@ -383,13 +384,15 @@ export function enterWorkspaceSmoothly() {
 }
 
 export function updateEjectButtonUI() {
-  const letter = getActiveSdDriveLetter(state);
+  const isManualOnly = Boolean(state.romRoot) && !state.bootRoot && state.romSource === "manual";
+  const letter = isManualOnly ? "" : getActiveSdDriveLetter(state);
   const btn = document.getElementById("btn-top-eject");
   const lbl = document.getElementById("top-eject-label");
   const menuAct = document.getElementById("menu-act-eject-sd");
   if (btn) btn.classList.toggle("hidden", !letter);
   if (lbl) lbl.textContent = letter ? `Ejetar ${letter}` : "Ejetar SD";
   if (menuAct) menuAct.disabled = !letter;
+  _watcherHooks.updateTopbarSdPillUI?.();
 }
 
 export async function resetDisconnectedState(reasonTitle = "Cartão microSD desconectado") {
@@ -488,7 +491,7 @@ export async function runConnectionSequence(isStartup = false) {
     const classification = classifyWelcomeDrives(state.drives, loadIgnoredDriveKeys());
 
     if (classification.kind !== "r36s") {
-      if (state.bootRoot || state.romRoot) {
+      if (state.bootRoot || (state.romRoot && state.romSource !== "manual")) {
         await resetDisconnectedState("Cartão microSD desconectado");
         return;
       }
@@ -540,7 +543,7 @@ export async function runConnectionSequence(isStartup = false) {
     if (romDrive) {
       state.romMediaToken = romDrive.media_token || "";
       if (state.inWelcome) setWelcomeStep("wstep-library", "active", "Lendo biblioteca...", true);
-      await _watcherHooks.selectRomRoot?.(romDrive.mountpoint, romDrive.detected_profile_id || "", false);
+      await _watcherHooks.selectRomRoot?.(romDrive.mountpoint, romDrive.detected_profile_id || "", false, "sd");
       if (seqId !== _connectionSeqId) return;
       if (!state.systemsData && (await isDriveRemovedMidRead(bootDrive, romDrive))) {
         handleInterruptedConnectionRead();
@@ -647,17 +650,39 @@ export function startDriveWatcher() {
 }
 
 export async function ejectSdCard() {
+  if (state.romSource === "manual" && !state.bootRoot) {
+    showToast("Não é possível ejetar uma pasta local.", "accent");
+    return;
+  }
   const targetPath = state.romRoot || state.bootRoot || "";
   const letter = getActiveSdDriveLetter(state);
   if (!letter) {
-    showToast("Nenhum cartão SD conectado para ejetar.");
+    showToast("Nenhum cartão SD conectado para ejetar.", "accent");
     return;
   }
-  const pendingCount = state.pendingChanges.length;
-  const msg = pendingCount
-    ? `Você possui ${pendingCount} alteração(ões) pendente(s) não salvas na fila. Deseja descartar e ejetar o cartão SD (${letter}) com segurança?`
-    : `Ejetar o cartão SD (${letter}) com segurança para remoção?`;
-  const ok = await askConfirm("Ejetar Cartão SD", msg, "Ejetar");
+
+  let ok = false;
+  if (hasActiveTransfers(state)) {
+    ok = await askConfirm({
+      title: "Transferência em andamento",
+      message: `Há uma operação ativa gravando no cartão (${letter}). Ejetar agora pode interromper o processo e corromper arquivos. Deseja realmente continuar?`,
+      okLabel: "Ejetar mesmo assim",
+      cancelLabel: "Manter conectado",
+      variant: "warn",
+    });
+  } else {
+    const pendingCount = state.pendingChanges.length;
+    const msg = pendingCount
+      ? `Você possui ${pendingCount} alteração(ões) pendente(s) não salvas na fila. Deseja descartar e ejetar o cartão SD (${letter}) com segurança?`
+      : `Ejetar o cartão SD (${letter}) com segurança para remoção?`;
+    ok = await askConfirm({
+      title: "Ejetar cartão SD",
+      message: msg,
+      okLabel: "Ejetar",
+      cancelLabel: "Cancelar",
+      variant: "default",
+    });
+  }
   if (!ok) return;
 
   const btn = document.getElementById("btn-top-eject");
@@ -678,7 +703,7 @@ export async function ejectSdCard() {
 }
 
 export async function scanDrives() {
-  const btn = document.getElementById("btn-scan-drives");
+  const btn = document.getElementById("btn-scan-drives") || document.getElementById("btn-home-detect");
   btn?.classList.add("spinning");
   try {
     await runConnectionSequence(false);

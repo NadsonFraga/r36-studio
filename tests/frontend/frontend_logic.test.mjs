@@ -38,6 +38,7 @@ import { buildSpriteStyle, selectNextCharacterIndex } from "../../web/js/loaders
 import {
   createInitialState,
   getActiveSdDriveLetter,
+  hasActiveTransfers,
   loadWizardState,
   resetStateForDisconnect,
   resolveHardwareFamily,
@@ -46,6 +47,11 @@ import {
   saveWizardState,
 } from "../../web/js/state.js";
 import { ACCENT_PRESETS, resolveAccentPreset } from "../../web/js/theme.js";
+import {
+  buildTopbarSdPillModel,
+  classifyStorageHealth,
+  resolveHomeScenario,
+} from "../../web/js/views/home.js";
 
 /* ==================== STATE TESTS ==================== */
 
@@ -600,4 +606,151 @@ test("classifyWelcomeDrives handles r36s (combined/roms/boot-only), unknown_only
   assert.equal(resIgnored.kind, "none");
   assert.equal(resIgnored.unknownDrives.length, 0);
   assert.equal(resIgnored.ignoredUnknownCount, 1);
+});
+
+/* ==================== STAGE D2 HOME SCENARIOS, STORAGE HEALTH, TRANSFERS & SD PILL TESTS ==================== */
+
+test("resolveHomeScenario deterministically covers offline, manual, boot_linux and sd_full", () => {
+  // 1. Offline
+  const sOffline = createInitialState();
+  assert.equal(resolveHomeScenario(sOffline), "offline");
+
+  // 2. Manual folder (explicit romSource === 'manual')
+  const sManual = createInitialState();
+  sManual.romRoot = "C:\\Users\\user\\ROMs";
+  sManual.romSource = "manual";
+  assert.equal(resolveHomeScenario(sManual), "manual");
+
+  // 2b. Manual folder fallback when romRoot does not match any removable drive
+  const sManualFallback = createInitialState();
+  sManualFallback.romRoot = "D:\\MeusJogos";
+  sManualFallback.drives = [{ mountpoint: "E:\\", role: "roms" }];
+  assert.equal(resolveHomeScenario(sManualFallback), "manual");
+
+  // 3. BOOT-only / Linux ext4/BTRFS
+  const sBootLinux = createInitialState();
+  sBootLinux.bootRoot = "D:\\";
+  assert.equal(resolveHomeScenario(sBootLinux), "boot_linux");
+
+  // 4. Full SD (boot + roms or roms matched on SD)
+  const sFull = createInitialState();
+  sFull.bootRoot = "D:\\";
+  sFull.romRoot = "E:\\";
+  sFull.romSource = "sd";
+  assert.equal(resolveHomeScenario(sFull), "sd_full");
+
+  const sRomsSd = createInitialState();
+  sRomsSd.romRoot = "E:\\";
+  sRomsSd.drives = [{ mountpoint: "E:\\", role: "roms", label: "EASYROMS" }];
+  assert.equal(resolveHomeScenario(sRomsSd), "sd_full");
+});
+
+test("classifyStorageHealth covers Normal, Limite próximo and Sem espaço thresholds", () => {
+  const GB = 1024 * 1024 * 1024;
+  const MB = 1024 * 1024;
+
+  assert.deepEqual(classifyStorageHealth(45, 32 * GB), { level: "ok", label: "Normal" });
+  assert.deepEqual(classifyStorageHealth(81, 5 * GB), { level: "ok", label: "Normal" });
+
+  assert.deepEqual(classifyStorageHealth(82, 10 * GB), { level: "warn", label: "Limite próximo" });
+  assert.deepEqual(classifyStorageHealth(60, 1.5 * GB), { level: "warn", label: "Limite próximo" });
+
+  assert.deepEqual(classifyStorageHealth(95, 4 * GB), { level: "danger", label: "Sem espaço" });
+  assert.deepEqual(classifyStorageHealth(70, 300 * MB), { level: "danger", label: "Sem espaço" });
+});
+
+test("hasActiveTransfers detects running jobs across downloadJobs, backup.jobs, osJobs and osFlashActive", () => {
+  const s = createInitialState();
+  assert.equal(hasActiveTransfers(s), false);
+
+  s.downloadJobs = [{ id: "pm-1", status: "completed" }];
+  s.backup.jobs = [{ id: "bkp-1", status: "completed" }];
+  s.osJobs = [{ id: "os-1", status: "cancelled" }];
+  assert.equal(hasActiveTransfers(s), false);
+
+  s.downloadJobs = [{ id: "pm-2", status: "running" }];
+  assert.equal(hasActiveTransfers(s), true);
+
+  s.downloadJobs = [];
+  s.backup.jobs = [{ id: "bkp-2", status: "running" }];
+  assert.equal(hasActiveTransfers(s), true);
+
+  s.backup.jobs = [];
+  s.osJobs = [{ id: "os-2", status: "running" }];
+  assert.equal(hasActiveTransfers(s), true);
+
+  s.osJobs = [];
+  s.osFlashActive = true;
+  assert.equal(hasActiveTransfers(s), true);
+});
+
+test("buildTopbarSdPillModel formats offline, manual, boot_linux and sd_full with semantic tones", () => {
+  const GB = 1024 * 1024 * 1024;
+  const MB = 1024 * 1024;
+
+  // Offline -> hidden
+  const pOffline = buildTopbarSdPillModel(createInitialState());
+  assert.equal(pOffline.visible, false);
+
+  // Manual -> Pasta local (neutral)
+  const sManual = createInitialState();
+  sManual.romRoot = "C:\\ROMs";
+  sManual.romSource = "manual";
+  const pManual = buildTopbarSdPillModel(sManual);
+  assert.equal(pManual.visible, true);
+  assert.equal(pManual.tone, "neutral");
+  assert.equal(pManual.label, "Pasta local");
+  assert.equal(pManual.spaceText, "");
+
+  // BOOT-only Linux -> D: BOOT · Linux (neutral)
+  const sLinux = createInitialState();
+  sLinux.bootRoot = "D:\\";
+  const pLinux = buildTopbarSdPillModel(sLinux);
+  assert.equal(pLinux.visible, true);
+  assert.equal(pLinux.tone, "neutral");
+  assert.equal(pLinux.label, "D: BOOT · Linux");
+  assert.equal(pLinux.spaceText, "");
+
+  // SD full (ok)
+  const sFullOk = createInitialState();
+  sFullOk.bootRoot = "D:\\";
+  sFullOk.romRoot = "E:\\";
+  sFullOk.romSource = "sd";
+  sFullOk.drives = [
+    { mountpoint: "E:\\", role: "roms", label: "EASYROMS", total_bytes: 64 * GB, free_bytes: 32 * GB },
+  ];
+  const pOk = buildTopbarSdPillModel(sFullOk);
+  assert.equal(pOk.visible, true);
+  assert.equal(pOk.tone, "ok");
+  assert.equal(pOk.label, "E: EASYROMS");
+  assert.match(pOk.spaceText, /livres$/);
+
+  // SD full (warn — 88% used on 64 GB)
+  sFullOk.drives[0].free_bytes = 8 * GB;
+  assert.equal(buildTopbarSdPillModel(sFullOk).tone, "warn");
+
+  // SD full (danger)
+  sFullOk.drives[0].free_bytes = 250 * MB;
+  assert.equal(buildTopbarSdPillModel(sFullOk).tone, "danger");
+});
+
+test("evaluateWatchTick adopts new token without media_swapped after switching to manual folder", () => {
+  const s = createInitialState();
+  s.romRoot = "C:\\Users\\user\\ROMs";
+  s.romSource = "manual";
+  s.romMediaToken = "";
+  s.lastDriveSignature = "E:#OLDTOKEN";
+
+  const decision = evaluateWatchTick(s, {
+    boot_alive: false,
+    rom_alive: true,
+    boot_media_token: "",
+    rom_media_token: "LOCAL_C_TOKEN",
+    signature: "E:#OLDTOKEN",
+    mounts: ["E:\\"],
+  });
+
+  assert.equal(decision.action, "noop");
+  assert.equal(decision.swapDetected, undefined);
+  assert.equal(decision.adoptedTokens.romMediaToken, "LOCAL_C_TOKEN");
 });

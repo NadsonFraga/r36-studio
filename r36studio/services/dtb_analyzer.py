@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -588,28 +589,279 @@ class DtbAnalyzer:
         return str(detect_boot_os(root, volume_label=upper_label, hardware_family=family).get("display_name") or "")
 
     @staticmethod
-    def get_backups_summary() -> dict[str, Any]:
-        bdir = get_backups_dir()
-        folders = sorted(
-            [p for p in bdir.iterdir() if p.is_dir() and p.name.startswith("boot_backup_")],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        items = []
-        for f in folders[:10]:
-            dt = datetime.fromtimestamp(f.stat().st_mtime)
-            items.append(
-                {
-                    "name": f.name,
-                    "path": str(f),
-                    "created_display": dt.strftime("%d/%m/%Y %H:%M"),
-                    "file_count": sum(1 for x in f.rglob("*") if x.is_file()),
-                }
+    def _parse_created_ts(raw_created_at: Any, fallback_ts: float) -> float:
+        if isinstance(raw_created_at, (int, float)) and raw_created_at > 0:
+            return float(raw_created_at)
+        if isinstance(raw_created_at, str) and raw_created_at.strip():
+            text = raw_created_at.strip()
+            try:
+                return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                pass
+            for fmt in ("%Y%m%d_%H%M%S", "%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S"):
+                try:
+                    return datetime.strptime(text, fmt).timestamp()
+                except ValueError:
+                    continue
+        return fallback_ts
+
+    @staticmethod
+    def _format_modules_summary(modules: Any, consoles: Any) -> str:
+        labels: list[str] = []
+        mod_list = [str(m).strip().lower() for m in modules] if isinstance(modules, list) else []
+        has_consoles = isinstance(consoles, list) and len(consoles) > 0
+
+        def _add(lbl: str) -> None:
+            if lbl not in labels:
+                labels.append(lbl)
+
+        if "roms" in mod_list or "games" in mod_list or has_consoles:
+            _add("Jogos")
+        if "saves" in mod_list:
+            _add("Saves")
+        if "bios" in mod_list:
+            _add("BIOS")
+        if "dtb" in mod_list or "boot" in mod_list:
+            _add("Boot/DTB")
+        if "ports" in mod_list or "portmaster" in mod_list:
+            _add("PortMaster")
+        if "themes" in mod_list or "temas" in mod_list:
+            _add("Temas")
+
+        if not labels:
+            return ""
+        if len(labels) == 1:
+            return labels[0]
+        if len(labels) == 2:
+            return f"{labels[0]} e {labels[1]}"
+        return f"{', '.join(labels[:-1])} e {labels[-1]}"
+
+    @staticmethod
+    def _shallow_folder_stats(folder: Path) -> tuple[int, int]:
+        """Count files and bytes only at root and 1-level subdirs (fast for small boot_backup_*)."""
+        file_count = 0
+        size_bytes = 0
+        try:
+            for entry in folder.iterdir():
+                try:
+                    if entry.is_file():
+                        file_count += 1
+                        size_bytes += entry.stat().st_size
+                    elif entry.is_dir():
+                        for sub in entry.iterdir():
+                            try:
+                                if sub.is_file():
+                                    file_count += 1
+                                    size_bytes += sub.stat().st_size
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return file_count, size_bytes
+
+    @classmethod
+    def _build_modular_entry_from_manifest(
+        cls,
+        *,
+        name: str,
+        path: Path,
+        fallback_ts: float,
+        manifest: Optional[dict[str, Any]],
+        in_progress_marker: bool = False,
+        override_size_bytes: Optional[int] = None,
+    ) -> dict[str, Any]:
+        if isinstance(manifest, dict):
+            failed_files = manifest.get("failed_files")
+            incomplete = (
+                (manifest.get("complete") is False)
+                or in_progress_marker
+                or (isinstance(failed_files, list) and len(failed_files) > 0)
             )
+            modules_summary = cls._format_modules_summary(
+                manifest.get("modules"), manifest.get("consoles")
+            )
+            if incomplete:
+                origin_label = (
+                    f"Backup modular · {modules_summary} (incompleto)"
+                    if modules_summary
+                    else "Backup modular (incompleto)"
+                )
+            else:
+                origin_label = f"Backup modular · {modules_summary}" if modules_summary else "Backup modular"
+
+            try:
+                raw_size = int(manifest.get("total_bytes") or 0)
+            except (TypeError, ValueError):
+                raw_size = 0
+            try:
+                raw_files = int(manifest.get("total_files") or 0)
+            except (TypeError, ValueError):
+                raw_files = 0
+
+            size_bytes = override_size_bytes if override_size_bytes is not None else max(0, raw_size)
+            file_count = max(0, raw_files)
+            created_ts = cls._parse_created_ts(manifest.get("created_at"), fallback_ts)
+        else:
+            incomplete = True
+            modules_summary = ""
+            origin_label = "Backup modular (incompleto)"
+            size_bytes = override_size_bytes if override_size_bytes is not None else 0
+            file_count = 0
+            created_ts = fallback_ts
+
+        dt = datetime.fromtimestamp(created_ts)
         return {
-            "backup_count": len(folders),
-            "last_backup": items[0] if items else None,
-            "backups": items,
+            "name": name,
+            "path": str(path),
+            "created_display": dt.strftime("%d/%m/%Y %H:%M"),
+            "created_ts": float(created_ts),
+            "file_count": int(file_count),
+            "size_bytes": int(size_bytes),
+            "source_type": "modular",
+            "origin_label": origin_label,
+            "modules_summary": modules_summary,
+            "incomplete_backup": bool(incomplete),
+        }
+
+    @classmethod
+    def get_backups_summary(cls) -> dict[str, Any]:
+        bdir = get_backups_dir()
+        if not bdir.exists() or not bdir.is_dir():
+            return {
+                "backup_count": 0,
+                "last_backup": None,
+                "backups": [],
+                "backups_dir": str(bdir),
+            }
+
+        manifest_names = ("backup_manifest.json", "r36studio_backup.json")
+        entries: list[dict[str, Any]] = []
+        final_zip_names: set[str] = set()
+        part_zip_paths: list[Path] = []
+
+        try:
+            root_children = list(bdir.iterdir())
+        except OSError:
+            root_children = []
+
+        for child in root_children:
+            try:
+                st = child.stat()
+            except OSError:
+                continue
+
+            if child.is_dir():
+                if child.name.startswith("boot_backup_"):
+                    file_count, size_bytes = cls._shallow_folder_stats(child)
+                    created_ts = float(st.st_mtime)
+                    dt = datetime.fromtimestamp(created_ts)
+                    entries.append(
+                        {
+                            "name": child.name,
+                            "path": str(child),
+                            "created_display": dt.strftime("%d/%m/%Y %H:%M"),
+                            "created_ts": created_ts,
+                            "file_count": file_count,
+                            "size_bytes": size_bytes,
+                            "source_type": "boot_dtb",
+                            "origin_label": "Backup de Boot e DTB",
+                            "modules_summary": "Boot e DTB",
+                            "incomplete_backup": False,
+                        }
+                    )
+                    continue
+
+                in_progress = (child / ".backup_in_progress").exists()
+                manifest_file = next((child / m for m in manifest_names if (child / m).is_file()), None)
+                is_modular_folder = (
+                    manifest_file is not None
+                    or in_progress
+                    or child.name.startswith("R36S_Backup_")
+                )
+                if not is_modular_folder:
+                    continue
+
+                manifest_data: Optional[dict[str, Any]] = None
+                if manifest_file is not None:
+                    try:
+                        parsed = json.loads(manifest_file.read_text(encoding="utf-8"))
+                        if isinstance(parsed, dict):
+                            manifest_data = parsed
+                    except (OSError, ValueError, TypeError):
+                        manifest_data = None
+
+                entries.append(
+                    cls._build_modular_entry_from_manifest(
+                        name=child.name,
+                        path=child,
+                        fallback_ts=float(st.st_mtime),
+                        manifest=manifest_data,
+                        in_progress_marker=in_progress,
+                    )
+                )
+                continue
+
+            if child.is_file():
+                low_name = child.name.lower()
+                if low_name.endswith(".zip.part"):
+                    part_zip_paths.append(child)
+                    continue
+                if not low_name.endswith(".zip"):
+                    continue
+
+                final_zip_names.add(low_name)
+                manifest_data = None
+                try:
+                    with zipfile.ZipFile(child, "r") as zf:
+                        names_in_zip = set(zf.namelist())
+                        m_name = next((m for m in manifest_names if m in names_in_zip), None)
+                        if m_name:
+                            parsed = json.loads(zf.read(m_name).decode("utf-8"))
+                            if isinstance(parsed, dict):
+                                manifest_data = parsed
+                except (OSError, zipfile.BadZipFile, KeyError, ValueError, TypeError):
+                    manifest_data = None
+
+                entries.append(
+                    cls._build_modular_entry_from_manifest(
+                        name=child.name,
+                        path=child,
+                        fallback_ts=float(st.st_mtime),
+                        manifest=manifest_data,
+                        in_progress_marker=False,
+                        override_size_bytes=int(st.st_size),
+                    )
+                )
+
+        # Include orphan .zip.part only if no completed backups exist and no final .zip matches
+        if not entries and part_zip_paths:
+            for p_part in part_zip_paths:
+                final_candidate = p_part.name[:-5].lower()
+                if final_candidate in final_zip_names:
+                    continue
+                try:
+                    st = p_part.stat()
+                except OSError:
+                    continue
+                entries.append(
+                    cls._build_modular_entry_from_manifest(
+                        name=p_part.name,
+                        path=p_part,
+                        fallback_ts=float(st.st_mtime),
+                        manifest=None,
+                        in_progress_marker=True,
+                        override_size_bytes=int(st.st_size),
+                    )
+                )
+
+        entries.sort(key=lambda item: item["created_ts"], reverse=True)
+        limited = entries[:15]
+        return {
+            "backup_count": len(entries),
+            "last_backup": limited[0] if limited else None,
+            "backups": limited,
             "backups_dir": str(bdir),
         }
 

@@ -14,6 +14,7 @@ const _jobHooks = {
   startWizardGamesBackup: null,
   setSystemSubtab: null,
   renderOsTab: null,
+  onBackupSummaryDirty: null,
 };
 
 export function registerJobHooks(hooks) {
@@ -236,14 +237,16 @@ export async function pollBackupJobs() {
     state.backup.jobs = res.jobs || [];
     let anyRunning = false;
     let restoredDone = false;
+    let backupSummaryDirty = false;
 
     for (const j of state.backup.jobs) {
       if (j.status === "running") anyRunning = true;
       else if (!state.backup.notifiedJobs[j.id]) {
         state.backup.notifiedJobs[j.id] = true;
-        if (j.status === "completed") {
-          showToast(`${j.title} concluído!`);
+        if (j.status === "completed" || j.status === "done") {
+          showToast(`${j.title} concluído!`, "ok");
           if (j.kind === "restore") restoredDone = true;
+          if (j.kind === "backup") backupSummaryDirty = true;
           const ws = state.wizard || loadWizardState();
           if (j.kind === "backup" && ws.pendingBackupJobId === j.id) {
             ws.done[1] = true;
@@ -253,13 +256,17 @@ export async function pollBackupJobs() {
             saveWizardState(ws);
             _jobHooks.renderWizardUI?.();
           }
-        } else if (j.status === "failed") {
-          showToast(`Erro em ${j.title}: ${j.error}`);
+        } else if (j.status === "failed" || j.status === "error") {
+          if (j.kind === "backup") backupSummaryDirty = true;
+          showToast(`Erro em ${j.title}: ${j.error}`, "danger");
+        } else if (j.status === "cancelled") {
+          if (j.kind === "backup") backupSummaryDirty = true;
         }
       }
     }
 
     renderBackupJobsUI();
+    if (backupSummaryDirty) await _jobHooks.onBackupSummaryDirty?.();
     if (restoredDone && state.romRoot) await _jobHooks.loadSystems?.(true);
     if (!anyRunning && state.backup.pollTimer) {
       clearInterval(state.backup.pollTimer);
@@ -344,6 +351,7 @@ export async function pollOsJobs() {
   try {
     const res = await apiClient.getOsJobs();
     const jobs = res.jobs || [];
+    state.osJobs = jobs;
     let anyRunning = false;
     state.osFlashActive = jobs.some((j) => j.kind === "os_flash" && j.status === "running");
     for (const j of jobs) {

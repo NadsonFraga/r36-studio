@@ -66,11 +66,12 @@ import {
   loadCachedLinuxReport,
   openDtbModal,
   openLinuxSystemsModal,
+  refreshDashboardData,
   renderHomeSummary,
   renderLinuxSystemsList,
   runLinuxPartitionRead,
   selectBootRoot,
-  testUploadedDtbFile,
+  updateTopbarSdPillUI,
 } from "./views/home.js";
 import {
   applyConsoleZoom,
@@ -129,6 +130,7 @@ import { loadConfigAndProfiles } from "./views/settings.js";
 
 function registerCrossModuleHooks() {
   registerNavigationHooks({
+    onDashboard: () => refreshDashboardData(),
     onPortMaster: () => loadPortMasterCatalog(false),
     onConsoles: () => renderConsolesGrid(),
     onCovers: () => renderCoversTool(),
@@ -145,6 +147,7 @@ function registerCrossModuleHooks() {
 
   registerDriveWatcherHooks({
     renderHomeSummary,
+    updateTopbarSdPillUI,
     selectBootRoot,
     selectRomRoot,
     loadCachedLinuxReport,
@@ -171,6 +174,7 @@ function registerCrossModuleHooks() {
     startWizardGamesBackup,
     setSystemSubtab,
     renderOsTab,
+    onBackupSummaryDirty: () => refreshDashboardData(),
   });
 }
 
@@ -196,31 +200,6 @@ function wireEvents() {
     if (e.button === 4) navigateHistory(1);
   });
 
-  // Offline .dtb tester (drag & drop or file picker)
-  const dtbBar = document.getElementById("dtb-tester-bar");
-  const dtbInput = document.getElementById("file-dtb-test-input");
-  document.getElementById("btn-dtb-test-pick").addEventListener("click", () => dtbInput.click());
-  document.getElementById("btn-dtb-test-clear").addEventListener("click", () => {
-    state.dtbTestResult = null;
-    document.getElementById("dtb-tester-result").classList.add("hidden");
-    document.getElementById("dtb-tester-result").innerHTML = "";
-    document.getElementById("btn-dtb-test-clear").classList.add("hidden");
-  });
-  dtbInput.addEventListener("change", (e) => {
-    if (e.target.files?.[0]) testUploadedDtbFile(e.target.files[0]);
-    dtbInput.value = "";
-  });
-  dtbBar.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    dtbBar.classList.add("dragover");
-  });
-  dtbBar.addEventListener("dragleave", () => dtbBar.classList.remove("dragover"));
-  dtbBar.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dtbBar.classList.remove("dragover");
-    if (e.dataTransfer.files?.[0]) testUploadedDtbFile(e.dataTransfer.files[0]);
-  });
-
   // Welcome screen actions
   document.getElementById("btn-welcome-retry").addEventListener("click", () => runConnectionSequence(false));
   document.getElementById("btn-welcome-pick-roms").addEventListener("click", async () => {
@@ -229,7 +208,7 @@ function wireEvents() {
       setWelcomeStep("wstep-drive", "done", "Pasta manual", true);
       setWelcomeStep("wstep-dtb", "done", "Ignorada", true);
       setWelcomeStep("wstep-library", "active", "Lendo biblioteca...", true);
-      await selectRomRoot(p);
+      await selectRomRoot(p, "", true, "manual");
       setWelcomeStep(
         "wstep-library",
         "done",
@@ -346,9 +325,9 @@ function wireEvents() {
       } else if (act === "pick-roms") {
         const p = await pickFolder("Selecionar pasta ROMs");
         if (p) {
-          await selectRomRoot(p);
+          await selectRomRoot(p, "", true, "manual");
           enterWorkspaceSmoothly();
-          switchView("library-games");
+          switchView("dashboard");
         }
       } else if (act === "backup-boot") await backupBootDtb();
       else if (act === "rescan-library") await loadSystems(true);
@@ -380,6 +359,7 @@ function wireEvents() {
         switchView("library-games");
         state.drawerMode === "filters" ? closeDrawer() : renderFiltersDrawer();
       } else if (act === "open-dtb-modal") openDtbModal();
+      else if (act === "open-dtb-tester") openDtbModal({ openTester: true });
       else if (act === "open-app-dir") {
         if (state.health?.app_root) revealPath(state.health.app_root);
       } else if (act === "goto-portmaster") {
@@ -417,6 +397,9 @@ function wireEvents() {
     });
   });
 
+  document.getElementById("btn-top-sd-pill")?.addEventListener("click", () => {
+    if (!state.inWelcome) switchView("dashboard");
+  });
   document.getElementById("btn-top-eject").addEventListener("click", ejectSdCard);
   document.getElementById("btn-top-pending").addEventListener("click", openChangesModal);
   document.getElementById("btn-downloads-clear-done").addEventListener("click", async () => {
@@ -450,11 +433,29 @@ function wireEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
-  // Home
-  document.getElementById("btn-scan-drives").addEventListener("click", scanDrives);
+  // Home & Technical DTB modal
   document.getElementById("btn-dtb-modal-close").addEventListener("click", closeDtbModal);
   document.getElementById("dtb-modal").addEventListener("click", (e) => {
     if (e.target.id === "dtb-modal") closeDtbModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    const dtbModal = document.getElementById("dtb-modal");
+    if (e.key === "Escape" && dtbModal && !dtbModal.classList.contains("hidden")) {
+      const blocking = document.getElementById("blocking-op-modal");
+      if (blocking && !blocking.classList.contains("hidden")) return;
+      e.preventDefault();
+      closeDtbModal();
+    }
+  });
+
+  // Throttled focus refresh for dashboard backup summary (min 1500ms)
+  let _lastFocusRefreshMs = 0;
+  window.addEventListener("focus", () => {
+    if (state.inWelcome || state.currentView !== "dashboard") return;
+    const now = Date.now();
+    if (now - _lastFocusRefreshMs < 1500) return;
+    _lastFocusRefreshMs = now;
+    refreshDashboardData();
   });
 
   // Resizable Left Sidebar & Right Floating Drawer

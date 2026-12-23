@@ -17,9 +17,18 @@ import {
 } from "./pending-changes.js";
 import { closePmContextMenu, openGameInPortMaster } from "./portmaster.js";
 
-export async function selectRomRoot(path, profileId = "", rerenderHome = true) {
+export async function selectRomRoot(path, profileId = "", rerenderHome = true, source = "sd") {
   if (!path) return;
   state.romRoot = path;
+  state.romSource = source || "sd";
+  if (state.romSource === "manual") {
+    state.bootRoot = "";
+    state.bootLabel = "";
+    state.bootMediaToken = "";
+    state.romMediaToken = "";
+    state.diagnostic = null;
+    state.linuxReport = null;
+  }
   state.profileId = profileId || "";
   updateEjectButtonUI();
   state.selectedSystemId = "all";

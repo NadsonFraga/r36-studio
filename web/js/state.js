@@ -18,6 +18,7 @@ export function createInitialState() {
     bootDigest: "",
     romRoot: "",
     romMediaToken: "",
+    romSource: "",
     profileId: "",
     lastDriveSignature: null,
     connecting: false,
@@ -70,6 +71,7 @@ export function createInitialState() {
       contextPort: null,
     },
     downloadJobs: [],
+    osJobs: [],
     backup: {
       tab: "create",
       scanData: null,
@@ -95,6 +97,7 @@ export function resetStateForDisconnect(targetState = state) {
   targetState.bootDigest = "";
   targetState.romRoot = "";
   targetState.romMediaToken = "";
+  targetState.romSource = "";
   targetState.profileId = "";
   targetState.drives = [];
   targetState.diagnostic = null;
@@ -115,6 +118,13 @@ export function getActiveSdDriveLetter(targetState = state) {
   const candidate = targetState.romRoot || targetState.bootRoot || "";
   const m = candidate.match(/^([A-Za-z]:)/);
   return m ? m[1].toUpperCase() : "";
+}
+
+export function hasActiveTransfers(targetState = state) {
+  if (!targetState) return false;
+  if (targetState.osFlashActive) return true;
+  const lists = [targetState.downloadJobs, targetState.backup?.jobs, targetState.osJobs];
+  return lists.some((list) => Array.isArray(list) && list.some((job) => job?.status === "running"));
 }
 
 export function resolveHardwareFamily(diagnostic) {

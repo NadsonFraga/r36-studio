@@ -3,6 +3,7 @@
 import { state } from "./state.js";
 
 const _viewHooks = {
+  onDashboard: null,
   onPortMaster: null,
   onConsoles: null,
   onCovers: null,
@@ -61,6 +62,9 @@ export function switchView(viewName, pushHistory = true) {
     document.getElementById("nav-group-library")?.classList.add("open");
   }
 
+  if (viewName === "dashboard") {
+    _viewHooks.onDashboard?.();
+  }
   if (viewName === "portmaster" && !state.pm.loaded) {
     _viewHooks.onPortMaster?.();
   }
